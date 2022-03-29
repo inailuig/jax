@@ -232,6 +232,63 @@ void Sytrf(cudaStream_t stream, void** buffers, const char* opaque,
 }
 
 
+// sytrs
+
+static absl::Status Sytrs_(cudaStream_t stream, void** buffers, const char* opaque, size_t opaque_len) {
+  auto s = UnpackDescriptor<SytrsDescriptor>(opaque, opaque_len);
+  JAX_RETURN_IF_ERROR(s.status());
+  const SytrsDescriptor& d = **s;
+  auto h = SolverHandlePool::Borrow(stream);
+  JAX_RETURN_IF_ERROR(h.status());
+  auto& handle = *h;
+  if (buffers[2] != buffers[1]) {
+    JAX_RETURN_IF_ERROR(JAX_AS_STATUS(
+        cudaMemcpyAsync(buffers[2], buffers[1],
+                        SizeOfCusolverType(d.type) * d.batch * d.n * d.nrhs,
+                        cudaMemcpyDeviceToDevice, stream)));
+  }
+
+  std::int64_t* ipiv = static_cast<std::int64_t*>(buffers[2]);
+  int* info = static_cast<int*>(buffers[3]);
+  void* bufferOnDevice = buffers[4];
+
+  if (d.batch == 1) {
+    void* a = buffers[0];
+    void* b = buffers[2];
+
+    JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnXsytrs(
+      handle.get(),
+      d.uplo,
+      d.n,
+      d.nrhs,
+      d.type,
+      a,
+      d.n,
+      ipiv,
+      d.type,
+      b,
+      d.n,
+      bufferOnDevice,
+      d.workspaceInBytesOnDevice,
+      nullptr,
+      0,
+      info
+    )));
+  } else {
+    // TODO manual loop
+  }
+  return absl::OkStatus();
+}
+
+void Sytrs(cudaStream_t stream, void** buffers, const char* opaque,
+           size_t opaque_len, XlaCustomCallStatus* status) {
+  auto s = Sytrs_(stream, buffers, opaque, opaque_len);
+  if (!s.ok()) {
+    XlaCustomCallStatusSetFailure(status, std::string(s.message()).c_str(),
+                                  s.message().length());
+  }
+}
+
 
 // getrf: LU decomposition
 

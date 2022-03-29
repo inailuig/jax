@@ -65,6 +65,18 @@ void Sytrf(cudaStream_t stream, void** buffers, const char* opaque,
            size_t opaque_len, XlaCustomCallStatus* status);
 
 
+// sytrs
+
+struct SytrsDescriptor {
+ CusolverType type;
+ cublasFillMode_t uplo;
+ std::int64_t batch, n, nrhs;
+ std::size_t workspaceInBytesOnDevice;
+};
+
+void Sytrs(cudaStream_t stream, void** buffers, const char* opaque, size_t opaque_len, XlaCustomCallStatus* status);
+
+
 // getrf: LU decomposition
 
 struct GetrfDescriptor {

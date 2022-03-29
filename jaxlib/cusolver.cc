@@ -158,6 +158,44 @@ std::pair<int, py::bytes> BuildSytrfDescriptor(const py::dtype& dtype,
           PackDescriptor(SytrfDescriptor{type, uplo, b, n, lwork})};
 }
 
+
+// sytrs
+
+// Returns the workspace size and a descriptor for a Sytrs operation.
+std::pair<int, py::bytes> BuildSytrsDescriptor(const py::dtype& dtype, bool lower, int b, std::int64_t n, std::int64_t nrhs) {
+  CusolverType type = DtypeToCusolverType(dtype);
+  auto h = SolverHandlePool::Borrow();
+  JAX_THROW_IF_ERROR(h.status());
+  auto& handle = *h;
+  std::size_t workspaceInBytesOnDevice;
+  std::size_t workspaceInBytesOnHost;
+  int lwork;
+  cublasFillMode_t uplo = lower ? CUBLAS_FILL_MODE_LOWER : CUBLAS_FILL_MODE_UPPER;
+  if (b == 1) {
+    JAX_THROW_IF_ERROR(JAX_AS_STATUS(cusolverDnXsytrs_bufferSize(
+        handle.get(),
+        uplo,
+        n,
+        nrhs,
+        /*dataTypeA=*/type,
+        /*A=*/nullptr,
+        /*lda=*/n,
+        /*ipiv=*/nullptr,
+        /*dataTypeB=*/type,
+        /*B=*/nullptr,
+        /*ldb=*/n,
+        &workspaceInBytesOnDevice,
+        &workspaceInBytesOnHost,
+    )));
+    // TODO assert workspaceInBytesOnHost == 0
+  } else {
+    // We use the workspace buffer for our own scratch space.
+    // workspace_size = sizeof(void*) * b;
+    // TODO
+  }
+  return {workspaceInBytesOnDevice, PackDescriptor(SytrsDescriptor{type, uplo, b, n, nrhs, workspaceInBytesOnDevice})};
+}
+
 // getrf: LU decomposition
 
 // Returns the workspace size and a descriptor for a getrf operation.
