@@ -77,6 +77,17 @@ def cholesky(x, symmetrize_input: bool = True):
     x = symmetrize(x)
   return jnp.tril(cholesky_p.bind(x))
 
+
+def ldl(x, symmetrize_input: bool = True):
+  """Bunch-Kaufman (LDLT) decomposition."""
+  if symmetrize_input:
+    x = symmetrize(x)
+  ldu, pivots, permutation = ldl_p.bind(x)
+  d = ldu.diagonal()
+  l = jnp.tril(ldu)
+  l = l.at[jnp.diag_indices(l.shape[-1])].set(1)
+  return l, d, permutation
+
 def eig(x, compute_left_eigenvectors=True, compute_right_eigenvectors=True):
   """Eigendecomposition of a general matrix.
 
@@ -388,8 +399,8 @@ if hipsolver is not None:
 # ...
 
 def _ldl_impl(operand):
-  ldl, pivot, perm = xla.apply_primitive(ldl_p, operand)
-  return lu, pivot,perm 
+  ldu, pivot, perm = xla.apply_primitive(ldl_p, operand)
+  return ldu, pivot, perm 
 
 def _ldl_abstract_eval(operand):
   operand = raise_to_shaped(operand)
