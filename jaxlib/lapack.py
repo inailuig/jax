@@ -330,6 +330,50 @@ def potrf(c, a, lower=False):
   return tuple(_ops.GetTupleElement(out, i) for i in range(2))
 
 
+# ?sytrf: Bunch-Kaufman decomposition (LDLT)
+
+def sytrf(c, a, lower=False):
+  a_shape = c.get_shape(a)
+  dtype = a_shape.element_type()
+  dims = a_shape.dimensions()
+  m, n = dims[-2:]
+  if m != n:
+    raise ValueError("sytrf expects a square matrix, got {}".format(a_shape))
+  if dtype == np.float32:
+    fn = b"lapack_ssytrf"
+  elif dtype == np.float64:
+    fn = b"lapack_dsytrf"
+  elif dtype == np.complex64:
+    fn = b"lapack_csytrf"
+  elif dtype == np.complex128:
+    fn = b"lapack_zsytrf"
+  else:
+    raise NotImplementedError("Unsupported dtype {}".format(dtype))
+  batch_dims = tuple(dims[:-2])
+  num_bd = len(batch_dims)
+  b = 1
+  for d in batch_dims:
+    b *= d
+
+  layout = (num_bd, num_bd + 1) + tuple(range(num_bd - 1, -1, -1))
+  out = _ops.CustomCallWithLayout(
+    c, fn,
+    operands=(_constant_s32_scalar(c, int(lower)),
+              _constant_s32_scalar(c, b), _constant_s32_scalar(c, n), a),
+    shape_with_layout=Shape.tuple_shape((
+        Shape.array_shape(dtype, dims, layout),
+        Shape.array_shape(
+            np.dtype(np.int32), batch_dims, tuple(range(num_bd - 1, -1, -1))),
+    )),
+    operand_shapes_with_layout=(
+        Shape.array_shape(np.dtype(np.int32), (), ()),
+        Shape.array_shape(np.dtype(np.int32), (), ()),
+        Shape.array_shape(np.dtype(np.int32), (), ()),
+        Shape.array_shape(dtype, dims, layout),
+    ))
+  return tuple(_ops.GetTupleElement(out, i) for i in range(2))
+
+
 # # ?gesdd: Singular value decomposition
 
 def gesdd(c, a, full_matrices=True, compute_uv=True):

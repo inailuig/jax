@@ -85,6 +85,16 @@ void GetLapackKernelsFromScipy() {
   Potrf<std::complex<double>>::fn =
       reinterpret_cast<Potrf<std::complex<double>>::FnType*>(
           lapack_ptr("zpotrf"));
+  Sytrf<float>::fn =
+      reinterpret_cast<Sytrf<float>::FnType*>(lapack_ptr("ssytrf"));
+  Sytrf<double>::fn =
+      reinterpret_cast<Sytrf<double>::FnType*>(lapack_ptr("dsytrf"));
+  Sytrf<std::complex<float>>::fn =
+      reinterpret_cast<Sytrf<std::complex<float>>::FnType*>(
+          lapack_ptr("csytrf"));
+  Sytrf<std::complex<double>>::fn =
+      reinterpret_cast<Sytrf<std::complex<double>>::FnType*>(
+          lapack_ptr("zsytrf"));
   RealGesdd<float>::fn =
       reinterpret_cast<RealGesdd<float>::FnType*>(lapack_ptr("sgesdd"));
   RealGesdd<double>::fn =
@@ -157,6 +167,12 @@ py::dict Registrations() {
       EncapsulateFunction(Potrf<std::complex<float>>::Kernel);
   dict["lapack_zpotrf"] =
       EncapsulateFunction(Potrf<std::complex<double>>::Kernel);
+  dict["lapack_ssytrf"] = EncapsulateFunction(Sytrf<float>::Kernel);
+  dict["lapack_dsytrf"] = EncapsulateFunction(Sytrf<double>::Kernel);
+  dict["lapack_csytrf"] =
+      EncapsulateFunction(Sytrf<std::complex<float>>::Kernel);
+  dict["lapack_zsytrf"] =
+      EncapsulateFunction(Sytrf<std::complex<double>>::Kernel);
   dict["lapack_sgesdd"] = EncapsulateFunction(RealGesdd<float>::Kernel);
   dict["lapack_dgesdd"] = EncapsulateFunction(RealGesdd<double>::Kernel);
   dict["lapack_cgesdd"] =

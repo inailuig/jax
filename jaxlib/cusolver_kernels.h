@@ -50,6 +50,21 @@ struct PotrfDescriptor {
 
 void Potrf(cudaStream_t stream, void** buffers, const char* opaque,
            size_t opaque_len, XlaCustomCallStatus* status);
+
+
+// sytrf: Bunch-Kaufman decomposition (LDLT)
+
+struct SytrfDescriptor {
+  CusolverType type;
+  cublasFillMode_t uplo;
+  std::int64_t batch, n;
+  int lwork;
+};
+
+void Sytrf(cudaStream_t stream, void** buffers, const char* opaque,
+           size_t opaque_len, XlaCustomCallStatus* status);
+
+
 // getrf: LU decomposition
 
 struct GetrfDescriptor {
@@ -133,4 +148,3 @@ void Gesvdj(cudaStream_t stream, void** buffers, const char* opaque,
 }  // namespace jax
 
 #endif  // JAXLIB_CUSOLVER_KERNELS_H_
-

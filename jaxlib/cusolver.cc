@@ -104,6 +104,59 @@ std::pair<int, py::bytes> BuildPotrfDescriptor(const py::dtype& dtype,
           PackDescriptor(PotrfDescriptor{type, uplo, b, n, lwork})};
 }
 
+
+// sytrf: Bunch-Kaufman decomposition (LDLT)
+
+// Returns the workspace size and a descriptor for a Sytrf operation.
+std::pair<int, py::bytes> BuildSytrfDescriptor(const py::dtype& dtype,
+                                               bool lower, int b, int n) {
+  CusolverType type = DtypeToCusolverType(dtype);
+  auto h = SolverHandlePool::Borrow();
+  JAX_THROW_IF_ERROR(h.status());
+  auto& handle = *h;
+  int lwork;
+  std::int64_t workspace_size;
+  cublasFillMode_t uplo =
+      lower ? CUBLAS_FILL_MODE_LOWER : CUBLAS_FILL_MODE_UPPER;
+  if (b == 1) {
+    switch (type) {
+      case CusolverType::F32:
+        JAX_THROW_IF_ERROR(
+            JAX_AS_STATUS(cusolverDnSsytrf_bufferSize(handle.get(), uplo, n,
+                                                      /*A=*/nullptr,
+                                                      /*lda=*/n, &lwork)));
+        workspace_size = lwork * sizeof(float);
+        break;
+      case CusolverType::F64:
+        JAX_THROW_IF_ERROR(
+            JAX_AS_STATUS(cusolverDnDsytrf_bufferSize(handle.get(), uplo, n,
+                                                      /*A=*/nullptr,
+                                                      /*lda=*/n, &lwork)));
+        workspace_size = lwork * sizeof(double);
+        break;
+      case CusolverType::C64:
+        JAX_THROW_IF_ERROR(
+            JAX_AS_STATUS(cusolverDnCsytrf_bufferSize(handle.get(), uplo, n,
+                                                      /*A=*/nullptr,
+                                                      /*lda=*/n, &lwork)));
+        workspace_size = lwork * sizeof(cuComplex);
+        break;
+      case CusolverType::C128:
+        JAX_THROW_IF_ERROR(
+            JAX_AS_STATUS(cusolverDnZsytrf_bufferSize(handle.get(), uplo, n,
+                                                      /*A=*/nullptr,
+                                                      /*lda=*/n, &lwork)));
+        workspace_size = lwork * sizeof(cuDoubleComplex);
+        break;
+    }
+  } else {
+    // We use the workspace buffer for our own scratch space.
+    workspace_size = sizeof(void*) * b;
+  }
+  return {workspace_size,
+          PackDescriptor(SytrfDescriptor{type, uplo, b, n, lwork})};
+}
+
 // getrf: LU decomposition
 
 // Returns the workspace size and a descriptor for a getrf operation.
@@ -461,6 +514,7 @@ std::pair<int, py::bytes> BuildGesvdjDescriptor(const py::dtype& dtype,
 py::dict Registrations() {
   py::dict dict;
   dict["cusolver_potrf"] = EncapsulateFunction(Potrf);
+  dict["cusolver_sytrf"] = EncapsulateFunction(Sytrf);
   dict["cusolver_getrf"] = EncapsulateFunction(Getrf);
   dict["cusolver_geqrf"] = EncapsulateFunction(Geqrf);
   dict["cusolver_orgqr"] = EncapsulateFunction(Orgqr);
@@ -474,6 +528,7 @@ py::dict Registrations() {
 PYBIND11_MODULE(_cusolver, m) {
   m.def("registrations", &Registrations);
   m.def("build_potrf_descriptor", &BuildPotrfDescriptor);
+  m.def("build_sytrf_descriptor", &BuildSytrfDescriptor);
   m.def("build_getrf_descriptor", &BuildGetrfDescriptor);
   m.def("build_geqrf_descriptor", &BuildGeqrfDescriptor);
   m.def("build_orgqr_descriptor", &BuildOrgqrDescriptor);

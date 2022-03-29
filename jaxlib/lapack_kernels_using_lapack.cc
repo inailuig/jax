@@ -46,6 +46,11 @@ jax::Potrf<double>::FnType dpotrf_;
 jax::Potrf<std::complex<float>>::FnType cpotrf_;
 jax::Potrf<std::complex<double>>::FnType zpotrf_;
 
+jax::Sytrf<float>::FnType ssytrf_;
+jax::Sytrf<double>::FnType dsytrf_;
+jax::Sytrf<std::complex<float>>::FnType csytrf_;
+jax::Sytrf<std::complex<double>>::FnType zsytrf_;
+
 jax::RealGesdd<float>::FnType sgesdd_;
 jax::RealGesdd<double>::FnType dgesdd_;
 jax::ComplexGesdd<std::complex<float>>::FnType cgesdd_;
@@ -91,6 +96,10 @@ static auto init = []() -> int {
   Potrf<double>::fn = dpotrf_;
   Potrf<std::complex<float>>::fn = cpotrf_;
   Potrf<std::complex<double>>::fn = zpotrf_;
+  Sytrf<float>::fn = ssytrf_;
+  Sytrf<double>::fn = dsytrf_;
+  Sytrf<std::complex<float>>::fn = csytrf_;
+  Sytrf<std::complex<double>>::fn = zsytrf_;
   RealGesdd<float>::fn = sgesdd_;
   RealGesdd<double>::fn = dgesdd_;
   ComplexGesdd<std::complex<float>>::fn = cgesdd_;

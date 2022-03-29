@@ -380,6 +380,51 @@ if hipsolver is not None:
     partial(_cholesky_cpu_gpu_translation_rule, hipsolver.potrf),
     platform='gpu')
 
+
+# Bunch-Kaufman decomposition (LDLT)
+
+# TODO jvp rule
+# def ldlt_jvp_rule(primals, tangents):
+# ...
+
+def ldlt_batching_rule(batched_args, batch_dims):
+  x, = batched_args
+  bd, = batch_dims
+  x = batching.moveaxis(x, bd, 0)
+  return ldlt(x), 0
+
+ldlt_p = standard_unop(_float | _complex, 'ldlt')
+
+# TOOD
+# ad.primitive_jvps[ldlt_p] = ldlt_jvp_rule
+
+batching.primitive_batchers[ldlt_p] = ldlt_batching_rule
+
+def _ldlt_cpu_gpu_translation_rule(sytrf_impl, ctx, avals_in, avals_out,
+                                       operand):
+  operand_aval, = avals_in
+  c = ctx.builder
+  batch_dims = operand_aval.shape[:-2]
+  result, info = sytrf_impl(c, operand, lower=True)
+  ok = xops.Eq(info, xops.Constant(c, np.array(0, np.int32)))
+  return [_broadcasting_select(c,
+                               xops.Reshape(ok, batch_dims + (1, 1)), result,
+                               _nan_like(c, result))]
+
+# TODO
+
+# xla.register_translation(
+#     ldlt_p,
+#     partial(_ldlt_cpu_gpu_translation_rule, lapack.sytrf),
+#     platform='cpu')
+
+if cusolver is not None:
+  xla.register_translation(
+    ldlt_p,
+    partial(_ldlt_cpu_gpu_translation_rule, cusolver.sytrf),
+    platform='gpu')
+
+
 # Asymmetric eigendecomposition
 
 def eig_impl(operand, *, compute_left_eigenvectors, compute_right_eigenvectors):

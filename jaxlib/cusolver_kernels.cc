@@ -163,6 +163,108 @@ void Potrf(cudaStream_t stream, void** buffers, const char* opaque,
   }
 }
 
+
+
+// sytrf: Bunch-Kaufman decomposition (LDLT)
+
+static absl::Status Sytrf_(cudaStream_t stream, void** buffers,
+                           const char* opaque, size_t opaque_len) {
+  auto s = UnpackDescriptor<SytrfDescriptor>(opaque, opaque_len);
+  JAX_RETURN_IF_ERROR(s.status());
+  const SytrfDescriptor& d = **s;
+  auto h = SolverHandlePool::Borrow(stream);
+  JAX_RETURN_IF_ERROR(h.status());
+  auto& handle = *h;
+  if (buffers[1] != buffers[0]) {
+    JAX_RETURN_IF_ERROR(JAX_AS_STATUS(
+        cudaMemcpyAsync(buffers[1], buffers[0],
+                        SizeOfCusolverType(d.type) * d.batch * d.n * d.n,
+                        cudaMemcpyDeviceToDevice, stream)));
+  }
+
+  int* info = static_cast<int*>(buffers[2]);
+  void* workspace = buffers[3];
+  if (d.batch == 1) {
+    switch (d.type) {
+      case CusolverType::F32: {
+        float* a = static_cast<float*>(buffers[1]);
+        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(
+            cusolverDnSsytrf(handle.get(), d.uplo, d.n, a, d.n,
+                             static_cast<float*>(workspace), d.lwork, info)));
+        break;
+      }
+      case CusolverType::F64: {
+        double* a = static_cast<double*>(buffers[1]);
+        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(
+            cusolverDnDsytrf(handle.get(), d.uplo, d.n, a, d.n,
+                             static_cast<double*>(workspace), d.lwork, info)));
+        break;
+      }
+      case CusolverType::C64: {
+        cuComplex* a = static_cast<cuComplex*>(buffers[1]);
+        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnCsytrf(
+            handle.get(), d.uplo, d.n, a, d.n,
+            static_cast<cuComplex*>(workspace), d.lwork, info)));
+        break;
+      }
+      case CusolverType::C128: {
+        cuDoubleComplex* a = static_cast<cuDoubleComplex*>(buffers[1]);
+        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnZsytrf(
+            handle.get(), d.uplo, d.n, a, d.n,
+            static_cast<cuDoubleComplex*>(workspace), d.lwork, info)));
+        break;
+      }
+    }
+  } else {
+    auto buffer_ptrs_host =
+        MakeBatchPointers(stream, buffers[1], workspace, d.batch,
+                          SizeOfCusolverType(d.type) * d.n * d.n);
+    JAX_RETURN_IF_ERROR(buffer_ptrs_host.status());
+    // Make sure that accesses to buffer_ptrs_host complete before we delete it.
+    // TODO(phawkins): avoid synchronization here.
+    JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cudaStreamSynchronize(stream)));
+    switch (d.type) {
+      case CusolverType::F32: {
+        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnSsytrfBatched(
+            handle.get(), d.uplo, d.n, static_cast<float**>(workspace), d.n,
+
+            info, d.batch)));
+        break;
+      }
+      case CusolverType::F64: {
+        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnDsytrfBatched(
+            handle.get(), d.uplo, d.n, static_cast<double**>(workspace), d.n,
+            info, d.batch)));
+        break;
+      }
+      case CusolverType::C64: {
+        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnCsytrfBatched(
+            handle.get(), d.uplo, d.n, static_cast<cuComplex**>(workspace), d.n,
+            info, d.batch)));
+        break;
+      }
+      case CusolverType::C128: {
+        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnZsytrfBatched(
+            handle.get(), d.uplo, d.n,
+            static_cast<cuDoubleComplex**>(workspace), d.n, info, d.batch)));
+        break;
+      }
+    }
+  }
+  return absl::OkStatus();
+}
+
+void Sytrf(cudaStream_t stream, void** buffers, const char* opaque,
+           size_t opaque_len, XlaCustomCallStatus* status) {
+  auto s = Sytrf_(stream, buffers, opaque, opaque_len);
+  if (!s.ok()) {
+    XlaCustomCallStatusSetFailure(status, std::string(s.message()).c_str(),
+                                  s.message().length());
+  }
+}
+
+
+
 // getrf: LU decomposition
 
 static absl::Status Getrf_(cudaStream_t stream, void** buffers,

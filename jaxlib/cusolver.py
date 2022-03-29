@@ -123,6 +123,39 @@ def potrf(c, a, lower):
       .API_VERSION_STATUS_RETURNING)
   return _ops.GetTupleElement(out, 0), _ops.GetTupleElement(out, 1)
 
+def sytrf(c, a, lower):
+  """Bunch-Kaufman decomposition (LDLT)"""
+  a_shape = c.get_shape(a)
+  dtype = a_shape.element_type()
+  dims = a_shape.dimensions()
+  m, n = dims[-2:]
+  assert m == n
+  batch_dims = tuple(dims[:-2])
+  num_bd = len(batch_dims)
+  batch = _prod(batch_dims)
+
+  lwork, opaque = _cusolver.build_potrf_descriptor(
+      np.dtype(dtype), lower, batch, n)
+  kernel = b"cusolver_sytrf"
+
+  out = _ops.CustomCallWithLayout(
+      c, kernel,
+      operands=(a,),
+      shape_with_layout=_Shape.tuple_shape((
+          _Shape.array_shape(
+              dtype, batch_dims + (n, n),
+              (num_bd, num_bd + 1) + tuple(range(num_bd - 1, -1, -1))),
+          _Shape.array_shape(
+              np.dtype(np.int32), batch_dims, tuple(range(num_bd - 1, -1, -1))),
+          _Shape.array_shape(np.dtype(np.int8), (lwork,), (0,)),
+      )),
+      operand_shapes_with_layout=(_Shape.array_shape(
+          dtype, batch_dims + (n, n),
+          (num_bd, num_bd + 1) + tuple(range(num_bd - 1, -1, -1))),),
+      opaque=opaque,
+      api_version=xla_client.ops.CustomCallApiVersion
+      .API_VERSION_STATUS_RETURNING)
+  return _ops.GetTupleElement(out, 0), _ops.GetTupleElement(out, 1)
 
 def getrf(c, a):
   """LU decomposition."""

@@ -239,6 +239,40 @@ template struct Potrf<double>;
 template struct Potrf<std::complex<float>>;
 template struct Potrf<std::complex<double>>;
 
+// Sytrf
+
+template <typename T>
+typename Sytrf<T>::FnType* Sytrf<T>::fn = nullptr;
+
+template <typename T>
+void Sytrf<T>::Kernel(void* out_tuple, void** data) {
+  int32_t lower = *(reinterpret_cast<int32_t*>(data[0]));
+  int b = *(reinterpret_cast<int32_t*>(data[1]));
+  int n = *(reinterpret_cast<int32_t*>(data[2]));
+  const T* a_in = reinterpret_cast<T*>(data[3]);
+  char uplo = lower ? 'L' : 'U';
+
+  void** out = reinterpret_cast<void**>(out_tuple);
+  T* a_out = reinterpret_cast<T*>(out[0]);
+  int* info = reinterpret_cast<int*>(out[1]);
+  if (a_out != a_in) {
+    std::memcpy(a_out, a_in,
+                static_cast<int64_t>(b) * static_cast<int64_t>(n) *
+                    static_cast<int64_t>(n) * sizeof(T));
+  }
+
+  for (int i = 0; i < b; ++i) {
+    fn(&uplo, &n, a_out, &n, info);
+    a_out += static_cast<int64_t>(n) * static_cast<int64_t>(n);
+    ++info;
+  }
+}
+
+template struct Sytrf<float>;
+template struct Sytrf<double>;
+template struct Sytrf<std::complex<float>>;
+template struct Sytrf<std::complex<double>>;
+
 // Gesdd
 
 static char GesddJobz(bool job_opt_compute_uv, bool job_opt_full_matrices) {

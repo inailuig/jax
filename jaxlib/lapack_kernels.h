@@ -76,6 +76,14 @@ struct Potrf {
   static void Kernel(void* out, void** data);
 };
 
+template <typename T>
+struct Sytrf {
+  using FnType = void(char* uplo, lapack_int* n, T* a, lapack_int* lda,
+                      lapack_int* info);
+  static FnType* fn;
+  static void Kernel(void* out, void** data);
+};
+
 lapack_int GesddIworkSize(int64_t m, int64_t n);
 
 template <typename T>
