@@ -157,7 +157,8 @@ def sytrf(c, a, lower):
       opaque=opaque,
       api_version=xla_client.ops.CustomCallApiVersion
       .API_VERSION_STATUS_RETURNING)
-  return _ops.GetTupleElement(out, 0), _ops.GetTupleElement(out, 1)
+  return (_ops.GetTupleElement(out, 0), _ops.GetTupleElement(out, 1),
+          _ops.GetTupleElement(out, 2))
 
 def getrf(c, a):
   """LU decomposition."""
