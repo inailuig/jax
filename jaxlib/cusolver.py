@@ -146,7 +146,7 @@ def sytrf(c, a, lower):
               dtype, batch_dims + (n, n),
               (num_bd, num_bd + 1) + tuple(range(num_bd - 1, -1, -1))),
           _Shape.array_shape(
-              np.dtype(np.int32), batch_dims, tuple(range(num_bd - 1, -1, -1))),
+              np.dtype(np.int32), batch_dims + (n,), tuple(range(num_bd, -1, -1))),
           _Shape.array_shape(
               np.dtype(np.int32), batch_dims, tuple(range(num_bd - 1, -1, -1))),
           _Shape.array_shape(np.dtype(np.int8), (lwork,), (0,)),

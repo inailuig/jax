@@ -387,15 +387,38 @@ if hipsolver is not None:
 # def ldlt_jvp_rule(primals, tangents):
 # ...
 
+def _ldlt_impl(operand):
+  ldlt, pivot, perm = xla.apply_primitive(ldlt_p, operand)
+  return lu, pivot,perm 
+
+def _ldlt_abstract_eval(operand):
+  operand = raise_to_shaped(operand)
+  if isinstance(operand, ShapedArray):
+    if operand.ndim < 2:
+      raise ValueError("Argument to LDLT decomposition must have ndims >= 2")
+    batch_dims = operand.shape[:-2]
+    m = operand.shape[-2]
+    n = operand.shape[-1]
+    if m != n:
+      raise ValueError("Argument to LDLT decomposition must be square")
+    pivot = operand.update(shape=batch_dims + (n,), dtype=jnp.int32)
+    perm = operand.update(shape=batch_dims + (n,), dtype=jnp.int32)
+  else:
+    pivot = operand
+    perm = operand
+  return operand, pivot, perm 
+
 def ldlt_batching_rule(batched_args, batch_dims):
   x, = batched_args
   bd, = batch_dims
   x = batching.moveaxis(x, bd, 0)
   return ldlt(x), 0
 
-ldlt_p = standard_unop(_float | _complex, 'ldlt')
-
-# TOOD
+ldlt_p = Primitive('ldlt')
+ldlt_p.multiple_results = True
+ldlt_p.def_impl(_ldlt_impl)
+ldlt_p.def_abstract_eval(_ldlt_abstract_eval)
+# TODO
 # ad.primitive_jvps[ldlt_p] = ldlt_jvp_rule
 
 batching.primitive_batchers[ldlt_p] = ldlt_batching_rule
@@ -405,14 +428,15 @@ def _ldlt_cpu_gpu_translation_rule(sytrf_impl, ctx, avals_in, avals_out,
   operand_aval, = avals_in
   c = ctx.builder
   batch_dims = operand_aval.shape[:-2]
+  m = operand_aval.shape[-2]
   result, pivot, info = sytrf_impl(c, operand, lower=True)
   pivot = xops.Sub(pivot, xops.Constant(c, np.array(1, np.int32)))
-  ok = xops.Eq(info, xops.Constant(c, np.array(0, np.int32)))
-  ldlt =[_broadcasting_select(c, xops.Reshape(ok, batch_dims + (1, 1)), result,
-                               _nan_like(c, result))]
+  ok = xops.Eq(info, xops.Constant(c, np.array(0, np.int32))) # TODO check if Ge or Eq?
+  result =_broadcasting_select(c, xops.Reshape(ok, batch_dims + (1, 1)), result,
+                               _nan_like(c, result))
   perm = xla.lower_fun(lambda x: lu_pivots_to_permutation(x, m),
                        multiple_results=False, backend=ctx.platform)(c, pivot)
-  return [ldlt, pivot, perm]
+  return [result, pivot, perm]
 
 # TODO
 
@@ -1082,6 +1106,7 @@ def _lu_cpu_gpu_translation_rule(getrf_impl, ctx, avals_in, avals_out, operand):
                             _nan_like(c, lu))
   perm = xla.lower_fun(lambda x: lu_pivots_to_permutation(x, m),
                        multiple_results=False, backend=ctx.platform)(c, pivot)
+  from IPython import embed; embed()
   return [lu, pivot, perm]
 
 
