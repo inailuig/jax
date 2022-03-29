@@ -449,12 +449,10 @@ def _ldl_cpu_gpu_translation_rule(sytrf_impl, ctx, avals_in, avals_out,
                        multiple_results=False, backend=ctx.platform)(c, pivot)
   return [result, pivot, perm]
 
-# TODO
-
-# xla.register_translation(
-#     ldl_p,
-#     partial(_ldl_cpu_gpu_translation_rule, lapack.sytrf),
-#     platform='cpu')
+xla.register_translation(
+    ldl_p,
+    partial(_ldl_cpu_gpu_translation_rule, lapack.sytrf),
+    platform='cpu')
 
 if cusolver is not None:
   xla.register_translation(

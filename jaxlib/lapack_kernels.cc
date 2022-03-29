@@ -265,6 +265,7 @@ void Sytrf<T>::Kernel(void* out_tuple, void** data) {
   for (int i = 0; i < b; ++i) {
     fn(&uplo, &n, a_out, &n, ipiv, info);
     a_out += static_cast<int64_t>(n) * static_cast<int64_t>(n);
+    ipiv += static_cast<int64_t>(n);
     ++info;
   }
 }

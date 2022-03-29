@@ -358,12 +358,16 @@ def sytrf(c, a, lower=False):
   layout = (num_bd, num_bd + 1) + tuple(range(num_bd - 1, -1, -1))
   out = _ops.CustomCallWithLayout(
     c, fn,
-    operands=(_constant_s32_scalar(c, int(lower)),
-              _constant_s32_scalar(c, b), _constant_s32_scalar(c, n), a),
+    operands=(
+          _constant_s32_scalar(c, int(lower)),
+          _constant_s32_scalar(c, b), 
+          _constant_s32_scalar(c, n), 
+          a,
+    ),
     shape_with_layout=Shape.tuple_shape((
         Shape.array_shape(dtype, dims, layout),
-        Shape.array_shape(
-            np.dtype(np.int32), batch_dims, tuple(range(num_bd - 1, -1, -1))),
+        Shape.array_shape(np.dtype(np.int32), batch_dims + (n,), tuple(range(num_bd, -1, -1))),
+        Shape.array_shape(np.dtype(np.int32), batch_dims, tuple(range(num_bd - 1, -1, -1))),
     )),
     operand_shapes_with_layout=(
         Shape.array_shape(np.dtype(np.int32), (), ()),
@@ -371,7 +375,7 @@ def sytrf(c, a, lower=False):
         Shape.array_shape(np.dtype(np.int32), (), ()),
         Shape.array_shape(dtype, dims, layout),
     ))
-  return tuple(_ops.GetTupleElement(out, i) for i in range(2))
+  return tuple(_ops.GetTupleElement(out, i) for i in range(3))
 
 
 # # ?gesdd: Singular value decomposition
