@@ -405,11 +405,14 @@ def _ldlt_cpu_gpu_translation_rule(sytrf_impl, ctx, avals_in, avals_out,
   operand_aval, = avals_in
   c = ctx.builder
   batch_dims = operand_aval.shape[:-2]
-  result, info = sytrf_impl(c, operand, lower=True)
+  result, pivot, info = sytrf_impl(c, operand, lower=True)
+  pivot = xops.Sub(pivot, xops.Constant(c, np.array(1, np.int32)))
   ok = xops.Eq(info, xops.Constant(c, np.array(0, np.int32)))
-  return [_broadcasting_select(c,
-                               xops.Reshape(ok, batch_dims + (1, 1)), result,
+  ldlt =[_broadcasting_select(c, xops.Reshape(ok, batch_dims + (1, 1)), result,
                                _nan_like(c, result))]
+  perm = xla.lower_fun(lambda x: lu_pivots_to_permutation(x, m),
+                       multiple_results=False, backend=ctx.platform)(c, pivot)
+  return [ldlt, pivot, perm]
 
 # TODO
 
