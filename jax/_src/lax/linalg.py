@@ -384,14 +384,14 @@ if hipsolver is not None:
 # Bunch-Kaufman decomposition (LDLT)
 
 # TODO jvp rule
-# def ldlt_jvp_rule(primals, tangents):
+# def ldl_jvp_rule(primals, tangents):
 # ...
 
-def _ldlt_impl(operand):
-  ldlt, pivot, perm = xla.apply_primitive(ldlt_p, operand)
+def _ldl_impl(operand):
+  ldl, pivot, perm = xla.apply_primitive(ldl_p, operand)
   return lu, pivot,perm 
 
-def _ldlt_abstract_eval(operand):
+def _ldl_abstract_eval(operand):
   operand = raise_to_shaped(operand)
   if isinstance(operand, ShapedArray):
     if operand.ndim < 2:
@@ -408,22 +408,22 @@ def _ldlt_abstract_eval(operand):
     perm = operand
   return operand, pivot, perm 
 
-def ldlt_batching_rule(batched_args, batch_dims):
+def ldl_batching_rule(batched_args, batch_dims):
   x, = batched_args
   bd, = batch_dims
   x = batching.moveaxis(x, bd, 0)
-  return ldlt(x), 0
+  return ldl(x), 0
 
-ldlt_p = Primitive('ldlt')
-ldlt_p.multiple_results = True
-ldlt_p.def_impl(_ldlt_impl)
-ldlt_p.def_abstract_eval(_ldlt_abstract_eval)
+ldl_p = Primitive('ldl')
+ldl_p.multiple_results = True
+ldl_p.def_impl(_ldl_impl)
+ldl_p.def_abstract_eval(_ldl_abstract_eval)
 # TODO
-# ad.primitive_jvps[ldlt_p] = ldlt_jvp_rule
+# ad.primitive_jvps[ldl_p] = ldl_jvp_rule
 
-batching.primitive_batchers[ldlt_p] = ldlt_batching_rule
+batching.primitive_batchers[ldl_p] = ldl_batching_rule
 
-def _ldlt_cpu_gpu_translation_rule(sytrf_impl, ctx, avals_in, avals_out,
+def _ldl_cpu_gpu_translation_rule(sytrf_impl, ctx, avals_in, avals_out,
                                        operand):
   operand_aval, = avals_in
   c = ctx.builder
@@ -441,14 +441,14 @@ def _ldlt_cpu_gpu_translation_rule(sytrf_impl, ctx, avals_in, avals_out,
 # TODO
 
 # xla.register_translation(
-#     ldlt_p,
-#     partial(_ldlt_cpu_gpu_translation_rule, lapack.sytrf),
+#     ldl_p,
+#     partial(_ldl_cpu_gpu_translation_rule, lapack.sytrf),
 #     platform='cpu')
 
 if cusolver is not None:
   xla.register_translation(
-    ldlt_p,
-    partial(_ldlt_cpu_gpu_translation_rule, cusolver.sytrf),
+    ldl_p,
+    partial(_ldl_cpu_gpu_translation_rule, cusolver.sytrf),
     platform='gpu')
 
 
