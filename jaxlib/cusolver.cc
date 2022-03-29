@@ -122,28 +122,28 @@ std::pair<int, py::bytes> BuildSytrfDescriptor(const py::dtype& dtype,
     switch (type) {
       case CusolverType::F32:
         JAX_THROW_IF_ERROR(
-            JAX_AS_STATUS(cusolverDnSsytrf_bufferSize(handle.get(), uplo, n,
+            JAX_AS_STATUS(cusolverDnSsytrf_bufferSize(handle.get(), n,
                                                       /*A=*/nullptr,
                                                       /*lda=*/n, &lwork)));
         workspace_size = lwork * sizeof(float);
         break;
       case CusolverType::F64:
         JAX_THROW_IF_ERROR(
-            JAX_AS_STATUS(cusolverDnDsytrf_bufferSize(handle.get(), uplo, n,
+            JAX_AS_STATUS(cusolverDnDsytrf_bufferSize(handle.get(), n,
                                                       /*A=*/nullptr,
                                                       /*lda=*/n, &lwork)));
         workspace_size = lwork * sizeof(double);
         break;
       case CusolverType::C64:
         JAX_THROW_IF_ERROR(
-            JAX_AS_STATUS(cusolverDnCsytrf_bufferSize(handle.get(), uplo, n,
+            JAX_AS_STATUS(cusolverDnCsytrf_bufferSize(handle.get(), n,
                                                       /*A=*/nullptr,
                                                       /*lda=*/n, &lwork)));
         workspace_size = lwork * sizeof(cuComplex);
         break;
       case CusolverType::C128:
         JAX_THROW_IF_ERROR(
-            JAX_AS_STATUS(cusolverDnZsytrf_bufferSize(handle.get(), uplo, n,
+            JAX_AS_STATUS(cusolverDnZsytrf_bufferSize(handle.get(), n,
                                                       /*A=*/nullptr,
                                                       /*lda=*/n, &lwork)));
         workspace_size = lwork * sizeof(cuDoubleComplex);
@@ -151,7 +151,8 @@ std::pair<int, py::bytes> BuildSytrfDescriptor(const py::dtype& dtype,
     }
   } else {
     // We use the workspace buffer for our own scratch space.
-    workspace_size = sizeof(void*) * b;
+    // workspace_size = sizeof(void*) * b;
+    // TODO
   }
   return {workspace_size,
           PackDescriptor(SytrfDescriptor{type, uplo, b, n, lwork})};

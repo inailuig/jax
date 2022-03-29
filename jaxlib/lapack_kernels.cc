@@ -254,7 +254,8 @@ void Sytrf<T>::Kernel(void* out_tuple, void** data) {
 
   void** out = reinterpret_cast<void**>(out_tuple);
   T* a_out = reinterpret_cast<T*>(out[0]);
-  int* info = reinterpret_cast<int*>(out[1]);
+  int* ipiv = reinterpret_cast<int*>(out[1]);
+  int* info = reinterpret_cast<int*>(out[2]);
   if (a_out != a_in) {
     std::memcpy(a_out, a_in,
                 static_cast<int64_t>(b) * static_cast<int64_t>(n) *
@@ -262,7 +263,7 @@ void Sytrf<T>::Kernel(void* out_tuple, void** data) {
   }
 
   for (int i = 0; i < b; ++i) {
-    fn(&uplo, &n, a_out, &n, info);
+    fn(&uplo, &n, a_out, &n, ipiv, info);
     a_out += static_cast<int64_t>(n) * static_cast<int64_t>(n);
     ++info;
   }

@@ -182,74 +182,42 @@ static absl::Status Sytrf_(cudaStream_t stream, void** buffers,
                         cudaMemcpyDeviceToDevice, stream)));
   }
 
-  int* info = static_cast<int*>(buffers[2]);
-  void* workspace = buffers[3];
+  int* ipiv = static_cast<int*>(buffers[2]);
+  int* info = static_cast<int*>(buffers[3]);
+  void* workspace = buffers[4];
   if (d.batch == 1) {
     switch (d.type) {
       case CusolverType::F32: {
         float* a = static_cast<float*>(buffers[1]);
         JAX_RETURN_IF_ERROR(JAX_AS_STATUS(
-            cusolverDnSsytrf(handle.get(), d.uplo, d.n, a, d.n,
+            cusolverDnSsytrf(handle.get(), d.uplo, d.n, a, d.n, ipiv,
                              static_cast<float*>(workspace), d.lwork, info)));
         break;
       }
       case CusolverType::F64: {
         double* a = static_cast<double*>(buffers[1]);
         JAX_RETURN_IF_ERROR(JAX_AS_STATUS(
-            cusolverDnDsytrf(handle.get(), d.uplo, d.n, a, d.n,
+            cusolverDnDsytrf(handle.get(), d.uplo, d.n, a, d.n, ipiv,
                              static_cast<double*>(workspace), d.lwork, info)));
         break;
       }
       case CusolverType::C64: {
         cuComplex* a = static_cast<cuComplex*>(buffers[1]);
         JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnCsytrf(
-            handle.get(), d.uplo, d.n, a, d.n,
+            handle.get(), d.uplo, d.n, a, d.n, ipiv,
             static_cast<cuComplex*>(workspace), d.lwork, info)));
         break;
       }
       case CusolverType::C128: {
         cuDoubleComplex* a = static_cast<cuDoubleComplex*>(buffers[1]);
         JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnZsytrf(
-            handle.get(), d.uplo, d.n, a, d.n,
+            handle.get(), d.uplo, d.n, a, d.n, ipiv,
             static_cast<cuDoubleComplex*>(workspace), d.lwork, info)));
         break;
       }
     }
   } else {
-    auto buffer_ptrs_host =
-        MakeBatchPointers(stream, buffers[1], workspace, d.batch,
-                          SizeOfCusolverType(d.type) * d.n * d.n);
-    JAX_RETURN_IF_ERROR(buffer_ptrs_host.status());
-    // Make sure that accesses to buffer_ptrs_host complete before we delete it.
-    // TODO(phawkins): avoid synchronization here.
-    JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cudaStreamSynchronize(stream)));
-    switch (d.type) {
-      case CusolverType::F32: {
-        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnSsytrfBatched(
-            handle.get(), d.uplo, d.n, static_cast<float**>(workspace), d.n,
-
-            info, d.batch)));
-        break;
-      }
-      case CusolverType::F64: {
-        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnDsytrfBatched(
-            handle.get(), d.uplo, d.n, static_cast<double**>(workspace), d.n,
-            info, d.batch)));
-        break;
-      }
-      case CusolverType::C64: {
-        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnCsytrfBatched(
-            handle.get(), d.uplo, d.n, static_cast<cuComplex**>(workspace), d.n,
-            info, d.batch)));
-        break;
-      }
-      case CusolverType::C128: {
-        JAX_RETURN_IF_ERROR(JAX_AS_STATUS(cusolverDnZsytrfBatched(
-            handle.get(), d.uplo, d.n,
-            static_cast<cuDoubleComplex**>(workspace), d.n, info, d.batch)));
-        break;
-      }
-    }
+    // TODO manual loop
   }
   return absl::OkStatus();
 }
