@@ -16,7 +16,7 @@ from functools import partial
 import inspect
 import itertools
 import operator
-from typing import Any, Callable, Optional, Sequence, TypeVar
+from typing import Any, Callable, Optional, Sequence, TypeVar, Union
 
 import jax
 import weakref
@@ -26,7 +26,7 @@ from jax import config  # type: ignore[no-redef]
 from jax._src.core import ConcreteArray, ShapedArray, raise_to_shaped
 from jax.tree_util import (tree_flatten, tree_unflatten, treedef_is_leaf,
                            tree_map, tree_flatten_with_path, keystr)
-from jax._src.api_util import shaped_abstractify
+from jax._src.api_util import shaped_abstractify, flatten_axes
 from jax._src.tree_util import equality_errors
 from jax._src import ad_checkpoint
 from jax._src import ad_util
@@ -57,6 +57,8 @@ import numpy as np
 from jax._src.lax.control_flow.common import (
     _abstractify, _avals_short, _check_tree_and_avals, _initial_style_jaxpr,
     _make_closed_jaxpr, _prune_zeros, _typecheck_param, allowed_effects)
+
+from jax._src.api import _mapped_axis_size
 
 _map = safe_map
 zip = safe_zip
@@ -103,7 +105,10 @@ def scan(f: Callable[[Carry, X], tuple[Carry, Y]],
          xs: X,
          length: Optional[int] = None,
          reverse: bool = False,
-         unroll: int = 1) -> tuple[Carry, Y]:
+         unroll: int = 1,
+         in_axes: Union[int, None, Sequence[Any]] = 0,
+         out_axes: Any = 0,
+         ) -> tuple[Carry, Y]:
   """Scan a function over leading array axes while carrying along state.
 
   The `Haskell-like type signature`_ in brief is
@@ -176,7 +181,37 @@ def scan(f: Callable[[Carry, X], tuple[Carry, Y]],
     unroll: optional positive int specifying, in the underlying operation of the
       scan primitive, how many scan iterations to unroll within a single
       iteration of a loop.
+    in_axes: An integer, None, or (nested) standard Python container
+      (tuple/list/dict) thereof specifying which input array axes to map over.
 
+      If each positional argument to ``fun`` is an array, then ``in_axes`` can
+      be an integer, a None, or a tuple of integers and Nones with length equal
+      to the number of positional arguments to ``fun``. An integer or ``None``
+      indicates which array axis to map over for all arguments (with ``None``
+      indicating not to map any axis), and a tuple indicates which axis to map
+      for each corresponding positional argument. Axis integers must be in the
+      range ``[-ndim, ndim)`` for each array, where ``ndim`` is the number of
+      dimensions (axes) of the corresponding input array.
+
+      If the positional arguments to ``fun`` are container (pytree) types, the
+      corresponding element of ``in_axes`` can itself be a matching container,
+      so that distinct array axes can be mapped for different container
+      elements. ``in_axes`` must be a container tree prefix of the positional
+      argument tuple passed to ``fun``. See this link for more detail:
+      https://jax.readthedocs.io/en/latest/pytrees.html#applying-optional-parameters-to-pytrees
+
+      Either ``axis_size`` must be provided explicitly, or at least one
+      positional argument must have ``in_axes`` not None. The sizes of the
+      mapped input axes for all mapped positional arguments must all be equal.
+
+    out_axes: An integer, None, or (nested) standard Python container
+      (tuple/list/dict) thereof indicating where the mapped axis should appear
+      in the output. All outputs with a mapped axis must have a non-None
+      ``out_axes`` specification. Axis integers must be in the range ``[-ndim,
+      ndim)`` for each output array, where ``ndim`` is the number of dimensions
+      (axes) of the array returned by the :func:`vmap`-ed function, which is one
+      more than the number of dimensions (axes) of the corresponding array
+      returned by ``fun``.
   Returns:
     A pair of type ``(c, [b])`` where the first element represents the final
     loop carry value and the second element represents the stacked outputs of
@@ -188,10 +223,15 @@ def scan(f: Callable[[Carry, X], tuple[Carry, Y]],
     raise TypeError("lax.scan: f argument should be a callable.")
   xs_flat, xs_tree = tree_flatten(xs)
 
+  in_axes_flat = flatten_axes("scan in_axes", xs_tree, in_axes)
+  in_axes_flat = _map(util.canonicalize_axis, in_axes_flat, _map(lambda x: x.ndim, xs_flat))
+  axis_size_ = (length if length is not None else
+                _mapped_axis_size(f, xs_tree, xs_flat, in_axes_flat, "scan"))
+
   try:
-    lengths = [x.shape[0] for x in xs_flat]
+    lengths = [x.shape[axis] for x,axis in zip(xs_flat, in_axes_flat)]
   except AttributeError as err:
-    msg = "scan got value with no leading axis to scan over: {}."
+    msg = "scan got value with no axis to scan over: {}."
     raise ValueError(
       msg.format(', '.join(str(x) for x in xs_flat
                            if not hasattr(x, 'shape')))) from err
@@ -200,13 +240,13 @@ def scan(f: Callable[[Carry, X], tuple[Carry, Y]],
     length = int(length)
     if not all(length == l for l in lengths):
       msg = ("scan got `length` argument of {} which disagrees with "
-             "leading axis sizes {}.")
-      raise ValueError(msg.format(length, [x.shape[0] for x in xs_flat]))
+             "axis sizes {}.")
+      raise ValueError(msg.format(length, [x.shape[axis] for x in zip(xs_flat, in_axes_flat)]))
   else:
     unique_lengths = set(lengths)
     if len(unique_lengths) > 1:
-      msg = "scan got values with different leading axis sizes: {}."
-      raise ValueError(msg.format(', '.join(str(x.shape[0]) for x in xs_flat)))
+      msg = "scan got values with different axis sizes: {}."
+      raise ValueError(msg.format(', '.join(str(x.shape[axis]) for x, axis in zip(xs_flat, in_axes_flat))))
     elif len(unique_lengths) == 0:
       msg = "scan got no values to scan over and `length` not provided."
       raise ValueError(msg)
@@ -220,15 +260,16 @@ def scan(f: Callable[[Carry, X], tuple[Carry, Y]],
     ys = []
     maybe_reversed = reversed if reverse else lambda x: x
     for i in maybe_reversed(range(length)):
-      xs_slice = [_index_array(i, core.get_aval(x), x) for x in xs_flat]
+      xs_slice = [_index_array(i, core.get_aval(x), x, axis) for x in zip(xs_flat, in_axes_flat)]
       carry, y = f(carry, tree_unflatten(xs_tree, xs_slice))
       ys.append(y)
-    stack = lambda *ys: jax.numpy.stack(ys)
-    stacked_y = tree_map(stack, *maybe_reversed(ys))
+    out_axes_flat = tuple(flatten_axes("scan out_axes", jax.tree_structure(ys[0]), out_axes))
+    stack = lambda *ys, axis: jax.numpy.stack(ys, axis)
+    stacked_y = tree_map(stack, *maybe_reversed(ys), jax.tree_structure(x).unflatten(out_axes_flat))
     return carry, stacked_y
 
   xs_avals = [core.raise_to_shaped(core.get_aval(x)) for x in xs_flat]
-  x_avals = [core.mapped_aval(length, 0, aval) for aval in xs_avals]
+  x_avals = [core.mapped_aval(length, axis, aval) for aval, axis in zip(xs_avals, in_axes_flat)]
 
   def _create_jaxpr(init):
     init_flat, init_tree = tree_flatten(init)
@@ -255,6 +296,10 @@ def scan(f: Callable[[Carry, X], tuple[Carry, Y]],
     init = tree_unflatten(init_tree, new_init_flat)
     init_flat, carry_avals, carry_avals_out, init_tree, *rest = _create_jaxpr(init)
   in_flat, jaxpr, consts, out_tree, out_tree_children = rest
+  # TODO use out_avals currently not returned from _initial_style_jaxpr
+  out_avals, _ = tree_flatten(jax.eval_shape(f, init_tree.unflatten(init_flat), xs_tree.unflatten(x_avals))[1])
+  out_axes_flat = flatten_axes("scan out_axes", out_tree_children[1], out_axes)
+  out_axes_flat = _map(util.canonicalize_axis, out_axes_flat, _map(lambda x: x.ndim+1, out_avals))
 
   _check_scan_carry_type(f, init, out_tree_children[0], carry_avals_out)
   disallowed_effects = allowed_effects.filter_not_in(jaxpr.effects)
@@ -266,7 +311,7 @@ def scan(f: Callable[[Carry, X], tuple[Carry, Y]],
                     reverse=reverse, length=length, jaxpr=jaxpr,
                     num_consts=len(consts), num_carry=len(init_flat),
                     linear=(False,) * (len(consts) + len(in_flat)),
-                    unroll=unroll)
+                    unroll=unroll, x_axes=tuple(in_axes_flat), y_axes=tuple(out_axes_flat))
   return tree_unflatten(out_tree, out)
 
 def _check_scan_carry_type(body_fun, in_carry, out_carry_tree, out_avals):
@@ -335,7 +380,7 @@ def _aval_mismatch_extra(a1: core.AbstractValue, a2: core.AbstractValue) -> str:
 
 
 def _scan_impl_unrolled(*args, reverse, length, num_consts, num_carry, linear,
-                        f_impl, x_avals, y_avals):
+                        f_impl, x_avals, y_avals, x_axes, y_axes):
   consts, init, xs = split_list(args, [num_consts, num_carry])
 
   carry = init
@@ -343,18 +388,18 @@ def _scan_impl_unrolled(*args, reverse, length, num_consts, num_carry, linear,
 
   for i in range(length):
     i_ = length - i - 1 if reverse else i
-    x = _map(partial(_index_array, i_), x_avals, xs)
+    x = _map(partial(_index_array, i_), x_avals, xs, x_axes)
     out = f_impl(*consts, *carry, *x)
     carry, y = split_list(out, [num_carry])
     ys.append(y)
 
   ys = list(reversed(ys)) if reverse else ys
   ys = list(zip(*ys))
-  ys = _map(_stack, y_avals, ys)
+  ys = _map(_stack, y_avals, ys, y_axes)
   return (*carry, *ys)
 
 def _scan_impl_loop(*args, reverse, length, num_consts, num_carry, linear,
-                    f_impl, x_avals, y_avals):
+                    f_impl, x_avals, y_avals, x_axes, y_axes):
   consts, init, xs = split_list(args, [num_consts, num_carry])
 
   def cond_fun(vals):
@@ -364,13 +409,13 @@ def _scan_impl_loop(*args, reverse, length, num_consts, num_carry, linear,
   def body_fun(vals):
     [i], carry, ys = split_list(vals, [1, num_carry])
     i_ = length - i - 1 if reverse else i
-    x = _map(partial(_dynamic_index_array, i_), x_avals, xs)
+    x = _map(partial(_dynamic_index_array, i_), x_avals, xs, x_axes)
     out_flat = f_impl(*consts, *carry, *x)
     carry_out, y_updates = split_list(out_flat, [num_carry])
-    ys_out = _map(partial(_update_array, i_), y_avals, ys, y_updates)
+    ys_out = _map(partial(_update_array, i_), y_avals, ys, y_updates, y_axes)
     return [i + 1] + carry_out + ys_out
 
-  ys_init = _map(partial(_empty_array, length), y_avals)
+  ys_init = _map(partial(_empty_array, length), y_avals, y_axes)
   if length == 0:
     return init + ys_init
   else:
@@ -379,18 +424,18 @@ def _scan_impl_loop(*args, reverse, length, num_consts, num_carry, linear,
     return outs
 
 def _scan_impl_block_unrolled(*args, reverse, length, num_consts, num_carry,
-                              linear, block_length, f_impl, x_avals, y_avals):
+                              linear, block_length, f_impl, x_avals, y_avals, x_axes, y_axes):
   consts, init, xs = split_list(args, [num_consts, num_carry])
 
   num_blocks, rem = divmod(length, block_length)
   assert rem == 0
 
-  partition = partial(_partition_leading, num_blocks, block_length)
-  xs_block = _map(partition, x_avals, xs)
+  partition = partial(_partition, num_blocks, block_length)
+  xs_block = _map(partition, x_avals, xs, x_axes)
 
-  prepend_aval = partial(_prepend_dim_to_aval, block_length)
-  x_block_avals = _map(prepend_aval, x_avals)
-  y_block_avals = _map(prepend_aval, y_avals)
+  insert_aval = partial(_insert_dim_to_aval, block_length)
+  x_block_avals = _map(insert_aval, x_avals, x_axes)
+  y_block_avals = _map(insert_aval, y_avals, y_axes)
 
   f_impl_block = partial(
       _scan_impl_unrolled, reverse=reverse, length=block_length,
@@ -403,21 +448,20 @@ def _scan_impl_block_unrolled(*args, reverse, length, num_consts, num_carry,
       f_impl=f_impl_block, x_avals=x_block_avals, y_avals=y_block_avals)
 
   carry, ys_blocks = split_list(outs, [num_carry])
-  combine = partial(_combine_leading, num_blocks, block_length)
-  ys = _map(combine, y_avals, ys_blocks)
+  combine = partial(_combine, num_blocks, block_length)
+  ys = _map(combine, y_avals, ys_blocks, y_axes)
   return (*carry, *ys)
 
 def _scan_impl(*args, reverse, length, num_consts, num_carry, jaxpr, linear,
-               unroll):
+               unroll, x_axes, y_axes):
   _, _, x_avals = split_list(jaxpr.in_avals, [num_consts, num_carry])
   _, y_avals = split_list(jaxpr.out_avals, [num_carry])
   f_impl = core.jaxpr_as_fun(jaxpr)
-
   if unroll == 1:
     return _scan_impl_loop(
         *args, reverse=reverse, length=length, num_consts=num_consts,
         num_carry=num_carry, linear=linear, f_impl=f_impl, x_avals=x_avals,
-        y_avals=y_avals)
+        y_avals=y_avals, x_axes=x_axes, y_axes=y_axes)
 
   consts, init, xs = split_list(args, [num_consts, num_carry])
   num_blocks, rem = divmod(length, unroll)
@@ -425,16 +469,16 @@ def _scan_impl(*args, reverse, length, num_consts, num_carry, jaxpr, linear,
 
   if rem > 0:
     if reverse:
-      split = partial(_split_leading_dim, rem)
-      xs_rem, xs = unzip2(_map(split, x_avals, xs))
+      split = partial(_split_dim, rem)
+      xs_rem, xs = unzip2(_map(split, x_avals, xs, x_axes))
     else:
-      split = partial(_split_leading_dim, length_div)
-      xs, xs_rem = unzip2(_map(split, x_avals, xs))
+      split = partial(_split_dim, length_div)
+      xs, xs_rem = unzip2(_map(split, x_avals, xs, x_axes))
 
   outs = _scan_impl_block_unrolled(
       *consts, *init, *xs, reverse=reverse, length=length_div,
       num_consts=num_consts, num_carry=num_carry, linear=linear,
-      block_length=unroll, f_impl=f_impl, x_avals=x_avals, y_avals=y_avals)
+      block_length=unroll, f_impl=f_impl, x_avals=x_avals, y_avals=y_avals, x_axes=x_axes, y_axes=y_axes)
 
   carry, ys = split_list(outs, [num_carry])
 
@@ -442,61 +486,61 @@ def _scan_impl(*args, reverse, length, num_consts, num_carry, jaxpr, linear,
     outs = _scan_impl_unrolled(
         *consts, *carry, *xs_rem, reverse=reverse, length=rem,
         num_consts=num_consts, num_carry=num_carry, linear=linear,
-        f_impl=f_impl, x_avals=x_avals, y_avals=y_avals)
+        f_impl=f_impl, x_avals=x_avals, y_avals=y_avals, x_axes=x_axes, y_axes=y_axes)
     carry, ys_rem = split_list(outs, [num_carry])
     if reverse:
-      ys = _map(_concatenate, y_avals, ys_rem, ys)
+      ys = _map(_concatenate, y_avals, ys_rem, ys, y_axes)
     else:
-      ys = _map(_concatenate, y_avals, ys, ys_rem)
+      ys = _map(_concatenate, y_avals, ys, ys_rem, y_axes)
 
   return (*carry, *ys)
 
-def _stack(aval, vals):
-  vals = [lax.expand_dims(x, (0,)) for x in vals]
-  return lax.concatenate(vals, 0)
+def _stack(aval, vals, axis):
+  vals = [lax.expand_dims(x, (axis,)) for x in vals]
+  return lax.concatenate(vals, axis)
 
-def _concatenate(aval, x1, x2):
-  return lax.concatenate([x1, x2], 0)
+def _concatenate(aval, x1, x2, axis):
+  return lax.concatenate([x1, x2], axis)
 
-def _split_leading_dim(i, aval, x):
+def _split_dim(i, aval, x, axis):
   assert x.ndim >= 1
-  return (slicing.slice_in_dim(x, 0, i),
-          slicing.slice_in_dim(x, i, x.shape[0]))
+  return (slicing.slice_in_dim(x, 0, i, axis=axis),
+          slicing.slice_in_dim(x, i, x.shape[axis], axis=axis))
 
-def _dynamic_index_array(i, aval, x):
-  return slicing.dynamic_index_in_dim(x, i, keepdims=False)
+def _dynamic_index_array(i, aval, x, axis):
+  return slicing.dynamic_index_in_dim(x, i, axis, keepdims=False)
 
-def _index_array(i, aval, x):
-  return slicing.index_in_dim(x, i, keepdims=False)
+def _index_array(i, aval, x, axis):
+  return slicing.index_in_dim(x, i, axis, keepdims=False)
 
-def _empty_array(sz, aval):
-  return lax.broadcast(lax.empty(aval.dtype), (sz, *aval.shape))
+def _empty_array(sz, aval, axis):
+  return lax.broadcast(lax.empty(aval.dtype),(*aval.shape[:axis], sz, *aval.shape[axis:]))
 
-def _update_array(i, aval, xs, x):
-  return slicing.dynamic_update_index_in_dim(xs, x, i, 0)
+def _update_array(i, aval, xs, x, axis):
+  return slicing.dynamic_update_index_in_dim(xs, x, i, axis)
 
-def _partition_leading(sz0, sz1, aval, x):
+def _partition(sz0, sz1, aval, x, axis):
   assert x.ndim >= 1
-  assert x.shape[0] == sz0 * sz1
-  return lax.reshape(x, (sz0, sz1, *x.shape[1:]))
+  assert x.shape[axis] == sz0 * sz1
+  return lax.reshape(x, (*x.shape[:axis], sz0, sz1, *x.shape[axis+1:]))
 
-def _combine_leading(sz0, sz1, aval, x):
+def _combine(sz0, sz1, aval, x, axis):
   assert x.ndim >= 2
-  assert x.shape[0] == sz0
-  assert x.shape[1] == sz1
-  return lax.collapse(x, 0, 2)
+  assert x.shape[axis] == sz0
+  assert x.shape[axis+1] == sz1
+  return lax.collapse(x, axis, axis+2)
 
-def _prepend_dim_to_aval(sz, aval):
-  return core.unmapped_aval(sz, core.no_axis_name, 0, aval)
+def _insert_dim_to_aval(sz, aval, axis):
+  return core.unmapped_aval(sz, core.no_axis_name, axis, aval)
 
 def _scan_abstract_eval(*args, reverse, length, num_consts, num_carry, jaxpr,
-                        linear, unroll):
+                        linear, unroll, x_axes, y_axes):
   carry_avals, y_avals = split_list(jaxpr.out_avals, [num_carry])
-  ys_avals = _map(partial(_prepend_dim_to_aval, length), y_avals)
+  ys_avals = _map(partial(_insert_dim_to_aval, length), y_avals, y_axes)
   return carry_avals + ys_avals, jaxpr.effects
 
 def _scan_jvp(primals, tangents, reverse, length, jaxpr, num_consts, num_carry,
-              linear, unroll):
+              linear, unroll, x_axes, y_axes):
   num_xs = len(jaxpr.in_avals) - num_carry - num_consts
   num_ys = len(jaxpr.out_avals) - num_carry
   nonzeros = [type(t) is not ad_util.Zero for t in tangents]
@@ -536,13 +580,12 @@ def _scan_jvp(primals, tangents, reverse, length, jaxpr, num_consts, num_carry,
   jaxpr_jvp_linear = tuple(consts_linear + [True] * len(consts_dot)
                            + init_linear + [True] * len(init_dot)
                            + xs_linear + [True] * len(xs_dot))
-
   out_flat = scan_p.bind(
       *(consts + consts_dot + init + init_dot + xs + xs_dot),
       reverse=reverse, length=length, jaxpr=jaxpr_jvp_rearranged,
       num_consts=num_consts + len(consts_dot),
       num_carry=num_carry + len(init_dot),
-      linear=jaxpr_jvp_linear, unroll=unroll)
+      linear=jaxpr_jvp_linear, unroll=unroll, x_axes=x_axes*2, y_axes=y_axes*2)
 
   carry, carry_dot, ys, ys_dot = split_list(out_flat, [num_carry, len(init_dot), num_ys])
   primals_out = carry + ys
@@ -552,9 +595,13 @@ def _scan_jvp(primals, tangents, reverse, length, jaxpr, num_consts, num_carry,
   return primals_out, tangents_out
 
 def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
-                       jaxpr, linear, unroll):
+                       jaxpr, linear, unroll, x_axes, y_axes):
   num_ys = len(jaxpr.out_avals) - num_carry
   unknowns = [not t.pval.is_known() for t in tracers]
+
+  unknown_x_axes = tuple(axis for axis, u in zip(x_axes, unknowns) if u)
+  known_x_axes = tuple(axis for axis, u in zip(x_axes, unknowns) if not u)
+
   const_uk, init_uk, xs_uk = split_list(unknowns, [num_consts, num_carry])
 
   # Fixpoint computation of which carry elements are unknown. Each iteration
@@ -575,6 +622,9 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
     assert False, "Fixpoint not reached"
   num_res = len(res_avals)
   del res_avals, carry_uk_out
+
+  unknown_y_axes = tuple(axis for u, axis in zip(ys_uk, y_axes) if u)
+  known_y_axes = tuple(axis for u, axis in zip(ys_uk, y_axes) if not u)
 
   # Instantiate those inputs which must be treated as unknown from the fixpoint.
   tracers = [trace.instantiate_const(t) if uk else t
@@ -650,7 +700,7 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
     out_known = scan_p.bind(
         *known_inputs, reverse=reverse, length=length, jaxpr=jaxpr_known,
         num_consts=len(jaxpr_known_consts), num_carry=num_carry - sum(carry_uk),
-        linear=tuple(linear_known), unroll=unroll)
+        linear=tuple(linear_known), unroll=unroll, x_axes=known_x_axes, y_axes=known_y_axes)
     del linear_known
   # Complete the known output by filling in forwarded values using fwds_known.
   out_known_iter = iter(out_known)
@@ -669,8 +719,8 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
   extensive_res = _map(trace.new_instantiated_const, extensive_res)
   # Create output tracers for jaxpr_unknown bind, adapting extensive shapes.
   carry_avals, y_avals = split_list(jaxpr_unknown.out_avals, [sum(carry_uk)])
-  ys_avals = [core.unmapped_aval(length, core.no_axis_name, 0, y_aval)
-              for y_aval in y_avals]
+  ys_avals = [core.unmapped_aval(length, core.no_axis_name, axis, y_aval)
+              for axis, y_aval in zip(unknown_y_axes, y_avals)]
   out_tracers = [pe.JaxprTracer(trace, pe.PartialVal.unknown(a), None)
                  for a in itertools.chain(carry_avals, ys_avals)]
   del carry_avals, y_avals
@@ -684,6 +734,7 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
   eqn = pe.new_eqn_recipe([*intensive_res, *unknown_inputs, *extensive_res],
                           out_tracers, scan_p,
                           dict(reverse=reverse, length=length, unroll=unroll,
+                               x_axes=unknown_x_axes, y_axes=unknown_y_axes,
                                jaxpr=jaxpr_unknown, linear=linear_unknown,
                                num_consts=len(intensive_res) + sum(const_uk),
                                num_carry=sum(carry_uk)),
@@ -702,7 +753,7 @@ def _maybe_put(x):
     return x
 
 def _scan_transpose(reduce_axes, cts, *args, reverse, length, num_consts,
-                    num_carry, jaxpr, linear, unroll):
+                    num_carry, jaxpr, linear, unroll, x_axes, y_axes):
   # we've only implemented transposing scans with specific lin/nonlin patterns
   consts_lin, init_lin, xs_lin = split_list(linear, [num_consts, num_carry])
   num_ires = len(consts_lin) - sum(consts_lin)
@@ -721,7 +772,7 @@ def _scan_transpose(reduce_axes, cts, *args, reverse, length, num_consts,
   assert not any(ad.is_undefined_primal(r) for r in eres)
 
   carry_avals, y_avals = split_list(jaxpr.out_avals, [num_carry])
-  ys_avals = _map(partial(_prepend_dim_to_aval, length), y_avals)
+  ys_avals = _map(partial(_insert_dim_to_aval, length), y_avals, y_axes)
   ct_carry, ct_ys = split_list(cts, [num_carry])
   ct_carry = _map(ad.instantiate_zeros_aval, carry_avals, ct_carry)
   ct_ys = _map(ad.instantiate_zeros_aval, ys_avals, ct_ys)
@@ -734,12 +785,11 @@ def _scan_transpose(reduce_axes, cts, *args, reverse, length, num_consts,
   linear_trans = ([False] * num_ires +
                   [True] * (len(ct_consts) + len(ct_carry) + len(ct_ys)) +
                   [False] * num_eres)
-
   outs = scan_p.bind(
       *(ires + ct_consts + ct_carry + ct_ys + eres), reverse=not reverse,
       length=length, jaxpr=jaxpr_trans, num_consts=num_ires,
       num_carry=num_consts-num_ires+num_carry, linear=tuple(linear_trans),
-      unroll=unroll)
+      unroll=unroll, x_axes=x_axes, y_axes=y_axes)
   ct_consts, ct_init, ct_xs = split_list(outs, [num_consts - num_ires, num_carry])
   return [None] * num_ires + ct_consts + ct_init + ct_xs + [None] * num_eres
 
@@ -772,7 +822,7 @@ def _transpose_scan_jaxpr(num_res1, num_c, num_res2, jaxpr, reduce_axes):
 
 def _scan_batching_rule(spmd_axis_name, axis_size, axis_name, main_type, args,
                         dims, reverse, length,
-                        jaxpr, num_consts, num_carry, linear, unroll):
+                        jaxpr, num_consts, num_carry, linear, unroll, x_axes, y_axes):
   num_ys = len(jaxpr.out_avals) - num_carry
   orig_batched = [d is not batching.not_mapped for d in dims]
   const_batched, init_batched, xs_batched = split_list(orig_batched, [num_consts, num_carry])
@@ -813,7 +863,7 @@ def _scan_batching_rule(spmd_axis_name, axis_size, axis_name, main_type, args,
 
   outs = scan_p.bind(
       *new_args, reverse=reverse, length=length, jaxpr=jaxpr_batched,
-      num_consts=num_consts, num_carry=num_carry, linear=linear, unroll=unroll)
+      num_consts=num_consts, num_carry=num_carry, linear=linear, unroll=unroll, x_axes=x_axes, y_axes=x_axes)
   carry_bdims = [0 if b else batching.not_mapped for b in carry_batched]
   ys_bdims = [1 if b else batching.not_mapped for b in ys_batched]
   return outs, carry_bdims + ys_bdims
@@ -970,6 +1020,7 @@ def _scan_partial_eval_custom(saveable, unks_in, inst_in, eqn):
 
 def _scan_typecheck(bind_time, *in_atoms, reverse, length, num_consts,
                     num_carry, jaxpr, linear, unroll):
+   # TODO !!!
   if not bind_time:
     _, *in_atoms = in_atoms
   avals = [x.aval for x in in_atoms]
@@ -1032,7 +1083,7 @@ def _scan_pp_rule(eqn, context, settings):
   return core._pp_eqn(eqn.replace(params=printed_params), context, settings)
 
 def _scan_discharge_rule(in_avals, out_avals, *args, jaxpr, num_consts,
-                         num_carry, linear, unroll, reverse, length):
+                         num_carry, linear, unroll, reverse, length, x_axes, y_axes):
   jaxpr, consts = jaxpr.jaxpr, jaxpr.consts
   if consts: raise NotImplementedError
   consts, carry, xs = split_list(args, [num_consts, num_carry])
@@ -1079,7 +1130,9 @@ def _scan_discharge_rule(in_avals, out_avals, *args, jaxpr, num_consts,
                         num_carry=num_refs + num_carry,
                         unroll=unroll,
                         reverse=reverse,
-                        linear=new_linear)
+                        linear=new_linear,
+                        x_axes=x_axes,
+                        y_axes=y_axes)
   refs_out, carry_out, ys_out = split_list(all_out, [num_refs, num_carry])
   new_invals = [*merge_lists(is_ref, [None] * num_remaining_consts, refs_out),
                 *[None] * num_carry, *[None] * num_extensive_in]
