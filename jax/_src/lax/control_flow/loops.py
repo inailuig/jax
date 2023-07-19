@@ -827,6 +827,7 @@ def _transpose_scan_jaxpr(num_res1, num_c, num_res2, jaxpr, reduce_axes):
 def _scan_batching_rule(spmd_axis_name, axis_size, axis_name, main_type, args,
                         dims, reverse, length,
                         jaxpr, num_consts, num_carry, linear, unroll, x_axes, y_axes):
+
   num_ys = len(jaxpr.out_avals) - num_carry
   orig_batched = [d is not batching.not_mapped for d in dims]
   const_batched, init_batched, xs_batched = split_list(orig_batched, [num_consts, num_carry])
@@ -853,6 +854,9 @@ def _scan_batching_rule(spmd_axis_name, axis_size, axis_name, main_type, args,
   else:
     assert False, "Fixpoint not reached"
 
+  print('j', jaxpr)
+  print('jb', jaxpr_batched)
+
   consts, init, xs = split_list(args, [num_consts, num_carry])
   consts_bdims, init_bdims, xs_bdims = split_list(dims, [num_consts, num_carry])
   new_consts = [batching.moveaxis(x, d, 0) if d is not batching.not_mapped and d != 0
@@ -861,15 +865,24 @@ def _scan_batching_rule(spmd_axis_name, axis_size, axis_name, main_type, args,
               else batching.moveaxis(x, d, 0) if now_batched else x
               for x, d, was_batched, now_batched in
               zip(init, init_bdims, init_batched, carry_batched)]
-  new_xs = [batching.moveaxis(x, d, 1) if d is not batching.not_mapped and d != 1
+  new_xs = [batching.moveaxis(x, d, 0) if d is not batching.not_mapped and d != 0
             else x for x, d in zip(xs, xs_bdims)]
   new_args = new_consts + new_init + new_xs
+
+  print('args', [x.shape for x in args])
+  print('batching.not_mapped', xs_bdims, batching.not_mapped)
+
+  print(x_axes, y_axes)
+  print('asa', xs_bdims, ys_batched)
+  x_axes = tuple(i+1 if (d is not batching.not_mapped) else i for i, d in zip(x_axes, xs_bdims))
+  y_axes = tuple(i+1 if b else i for i, b in zip(y_axes, ys_batched))
 
   outs = scan_p.bind(
       *new_args, reverse=reverse, length=length, jaxpr=jaxpr_batched,
       num_consts=num_consts, num_carry=num_carry, linear=linear, unroll=unroll, x_axes=x_axes, y_axes=x_axes)
   carry_bdims = [0 if b else batching.not_mapped for b in carry_batched]
-  ys_bdims = [1 if b else batching.not_mapped for b in ys_batched]
+  ys_bdims = [0 if b else batching.not_mapped for b in ys_batched]
+  print(jax.tree_map(lambda x: x.shape, outs), carry_bdims + ys_bdims, x_axes, y_axes)
   return outs, carry_bdims + ys_bdims
 
 def _scan_padding_rule(in_avals, out_avals, *args, jaxpr, **params):
