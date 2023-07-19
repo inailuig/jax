@@ -598,10 +598,6 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
                        jaxpr, linear, unroll, x_axes, y_axes):
   num_ys = len(jaxpr.out_avals) - num_carry
   unknowns = [not t.pval.is_known() for t in tracers]
-
-  unknown_x_axes = tuple(axis for axis, u in zip(x_axes, unknowns) if u)
-  known_x_axes = tuple(axis for axis, u in zip(x_axes, unknowns) if not u)
-
   const_uk, init_uk, xs_uk = split_list(unknowns, [num_consts, num_carry])
 
   # Fixpoint computation of which carry elements are unknown. Each iteration
@@ -623,9 +619,6 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
   num_res = len(res_avals)
   del res_avals, carry_uk_out
 
-  unknown_y_axes = tuple(axis for u, axis in zip(ys_uk, y_axes) if u)
-  known_y_axes = tuple(axis for u, axis in zip(ys_uk, y_axes) if not u)
-
   # Instantiate those inputs which must be treated as unknown from the fixpoint.
   tracers = [trace.instantiate_const(t) if uk else t
              for t, uk in zip(tracers, unknowns)]
@@ -640,6 +633,17 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
   # jaxpr_unknown to the end, even though we may move some back in the sequel.
   jaxpr_unknown = pe.move_binders_to_back(
       jaxpr_unknown, [True] * num_res + [False] * sum(unknowns))
+
+  # for the residual outputs of jaxpr_known / residual inputs in jaxpr_unknown
+  # we are free to choose an axis
+  # TODO how to choose it ?
+  num_axes_residual = len(jaxpr_known.out_avals) + len(jaxpr_unknown.out_avals) - len(jaxpr.out_avals)
+  # For now we arbitrarily choose axis 0
+  axes_residual = (0,)*num_axes_residual
+  x_axes_known = tuple(axis for axis, u in zip(x_axes, unknowns) if not u)
+  x_axes_unknown = tuple(axis for axis, u in zip(x_axes, unknowns) if u) + axes_residual
+  y_axes_unknown = tuple(axis for u, axis in zip(ys_uk, y_axes) if u)
+  y_axes_known = tuple(axis for u, axis in zip(ys_uk, y_axes) if not u) + axes_residual
 
   # At this point, all residuals are treated as extensive outputs of jaxpr_known
   # (and extensive inputs to jaxpr_unknown). But residuals that are loop-
@@ -659,7 +663,7 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
   # The above trace_to_jaxpr_nounits call computed loop-invariant residuals
   # (known values in invar_pvals_out) and also computed loop-invariant values
   # needed by the new jaxpr_known (in jaxpr_known_consts, which replace the
-  # previous consts). We need to collect the computed inteisive residuals, and
+  # previous consts). We need to collect the computed intensive residuals, and
   # move corresponding intensive residual binders in jaxpr_unknown to the front.
   res_pvals = invar_pvals_out[len(invar_pvals_out) - num_res:]
   intensive_res = [pval.get_known() for pval in res_pvals if pval.is_known()]
@@ -700,7 +704,7 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
     out_known = scan_p.bind(
         *known_inputs, reverse=reverse, length=length, jaxpr=jaxpr_known,
         num_consts=len(jaxpr_known_consts), num_carry=num_carry - sum(carry_uk),
-        linear=tuple(linear_known), unroll=unroll, x_axes=known_x_axes, y_axes=known_y_axes)
+        linear=tuple(linear_known), unroll=unroll, x_axes=x_axes_known, y_axes=y_axes_known)
     del linear_known
   # Complete the known output by filling in forwarded values using fwds_known.
   out_known_iter = iter(out_known)
@@ -720,7 +724,7 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
   # Create output tracers for jaxpr_unknown bind, adapting extensive shapes.
   carry_avals, y_avals = split_list(jaxpr_unknown.out_avals, [sum(carry_uk)])
   ys_avals = [core.unmapped_aval(length, core.no_axis_name, axis, y_aval)
-              for axis, y_aval in zip(unknown_y_axes, y_avals)]
+              for axis, y_aval in zip(y_axes_unknown, y_avals)]
   out_tracers = [pe.JaxprTracer(trace, pe.PartialVal.unknown(a), None)
                  for a in itertools.chain(carry_avals, ys_avals)]
   del carry_avals, y_avals
@@ -734,7 +738,7 @@ def _scan_partial_eval(trace, *tracers, reverse, length, num_consts, num_carry,
   eqn = pe.new_eqn_recipe([*intensive_res, *unknown_inputs, *extensive_res],
                           out_tracers, scan_p,
                           dict(reverse=reverse, length=length, unroll=unroll,
-                               x_axes=unknown_x_axes, y_axes=unknown_y_axes,
+                               x_axes=x_axes_unknown, y_axes=y_axes_unknown,
                                jaxpr=jaxpr_unknown, linear=linear_unknown,
                                num_consts=len(intensive_res) + sum(const_uk),
                                num_carry=sum(carry_uk)),
