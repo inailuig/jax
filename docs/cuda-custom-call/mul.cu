@@ -31,12 +31,12 @@ XLA_FFI_Error *Mul(XLA_FFI_CallFrame *call_frame) {
           .Arg<ffi::Buffer<ffi::DataType::F32>>()
           .Arg<ffi::Buffer<ffi::DataType::F32>>()
           .Ret<ffi::Buffer<ffi::DataType::F32>>()
-          .Attr<size_t>("n")
+          .Attr<int64_t>("n")
           .To([](cudaStream_t stream,
                  ffi::Buffer<ffi::DataType::F32> a,
                  ffi::Buffer<ffi::DataType::F32> b,
                  ffi::Result<ffi::Buffer<ffi::DataType::F32>> c,
-                 size_t n) -> ffi::Error {
+                 int64_t n) -> ffi::Error {
             LaunchMulKernel(stream, a.data, b.data, c->data, n);
             return ffi::Error::Success();
       }).release();

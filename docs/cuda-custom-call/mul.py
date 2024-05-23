@@ -58,6 +58,6 @@ def _mul_lowering(ctx, a, b):
 
 mlir.register_lowering(mul_p, _mul_lowering, platform=JAX_PLATFORM)
 
-a = 2. * jnp.ones((2,3))
-b = 3. * jnp.ones((2,3))
+a = 2. * jnp.ones((2,3), dtype=jnp.float32)
+b = 3. * jnp.ones((2,3), dtype=jnp.float32)
 assert (jax.jit(mul)(a, b) == (6)).all()
