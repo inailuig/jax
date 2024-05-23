@@ -4,10 +4,10 @@ NVCC = nvcc
 # with an inline Python script to print the include directory, something along
 # the lines of:
 #   NVCCFLAGS += -I$(shell python -c 'import jax; print(jax.ffi.include_dir())')
-NVCCFLAGS += -I../xla/
+NVCCFLAGS += -I../../../xla
 # Assumes pybind11 has been installed in the current environment, as simple as:
 #   pip install pybind11
-NVCCFLAGS += $(shell python -m pybind11 --includes)
+NVCCFLAGS += $(shell python -m pybind11 --includes) -I/usr/include/python3.11
 
 check: mul.so
 	python mul.py
