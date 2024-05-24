@@ -1,0 +1,1 @@
+../../../gpu4pyscf/gpu4pyscf/lib/gint/nr_fill_ao_ints.cu

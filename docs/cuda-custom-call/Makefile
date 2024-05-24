@@ -7,13 +7,19 @@ NVCC = nvcc
 NVCCFLAGS += -I../../../xla
 # Assumes pybind11 has been installed in the current environment, as simple as:
 #   pip install pybind11
-NVCCFLAGS += $(shell python -m pybind11 --includes) -I/usr/include/python3.11
+NVCCFLAGS += $(shell python -m pybind11 --includes)
+NVCCFLAGS += -I/usr/include/python3.11
+NVCCFLAGS += -I../../../gpu4pyscf/gpu4pyscf/lib
+NVCCFLAGS += -I../../../gpu4pyscf/gpu4pyscf/lib/gint
+#NCCCFLAGS += -L../../../gpu4pyscf/gpu4pyscf/lib -lgint
+all: gto.so
 
 check: mul.so
 	python mul.py
 
 %.so: %.cu
-	$(NVCC) $(NVCCFLAGS) --compiler-options=-shared,-fPIC -o $@ $<
+	$(NVCC) $(NVCCFLAGS) --compiler-options=-shared,-fPIC -o $@ $<  bpcache.cu nr_fill_ao_ints.cu g2e.c pair_data.c
+
 
 clean:
 	rm -rf *.so

@@ -1,0 +1,1 @@
+../../../gpu4pyscf/gpu4pyscf/lib/gint/g2e.c
