@@ -12,6 +12,7 @@ NVCCFLAGS += -I/usr/include/python3.11
 NVCCFLAGS += -I../../../gpu4pyscf/gpu4pyscf/lib
 NVCCFLAGS += -I../../../gpu4pyscf/gpu4pyscf/lib/gint
 #NCCCFLAGS += -L../../../gpu4pyscf/gpu4pyscf/lib -lgint
+NCCCFLAGS += -g -G
 all: gto.so
 
 check: mul.so
