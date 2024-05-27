@@ -7,7 +7,7 @@ bond_length = 3.015*2
 
 bond_length_au = bond_length / 0.529177249
 multiplicity = 1
-geometry = [("Li", (0.0, 0.0, -bond_length / 2)), ("H", (0.0, 0.0, bond_length / 2))]
+#geometry = [("Li", (0.0, 0.0, -bond_length / 2)), ("H", (0.0, 0.0, bond_length / 2))]
 geometry_au = [
     ("Li", (0.0, 0.0, -bond_length_au / 2)),
     ("H", (0.0, 0.0, bond_length_au / 2)),
@@ -142,16 +142,16 @@ def compute_stuff(mol, cutoff=1e-13):
     return bas_pair2shls, bas_pairs_locs, ncptype, log_qs, bins, bins_floor
 
 
-def prep_args(mol):
+def prep_args(mol, bpcache_ptr_addr):
     bas_pair2shls, bas_pairs_locs, ncptype, log_qs, bins, bins_floor= compute_stuff(mol)
 
     diag_fac = scale_shellpair_diag = 1.  # diag_fac
     ao_loc = mol.ao_loc_nr(cart=True)
 
     atm = mol._atm   # natm x nao
-    #natm = mol.natm # = atm.shape[0]
+    natm = int(mol.natm) # = atm.shape[0]
     bas = mol._bas
-    #nbas = mol.nbas # = nbas.shape[0]
+    nbas = int(mol.nbas) # = nbas.shape[0]
     env = mol._env
 
     nao = int(mol.nao)
@@ -174,5 +174,51 @@ def prep_args(mol):
 
     omega = np.array(0.0, dtype=np.float64)
 
-    return diag_fac, ao_loc, bas_pair2shls, bas_pairs_locs, ncptype, atm, bas, env, strides, ao_offsets, bins_locs_ij, bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_locs_ij, nbins_locs_kl, cp_ij_id, cp_kl_id, log_cutoff, omega
+    #return diag_fac, ao_loc, bas_pair2shls, bas_pairs_locs, ncptype, atm, bas, env, strides, ao_offsets, bins_locs_ij, bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_locs_ij, nbins_locs_kl, cp_ij_id, cp_kl_id, log_cutoff, omega
+    kwargs = dict(natm=natm, nao=nao, nbas=nbas)
+    args = bpcache_ptr_addr, strides, ao_offsets, bins_locs_ij, bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_locs_ij, nbins_locs_kl, cp_ij_id, cp_kl_id, log_cutoff, omega
+    return args, kwargs
+
+
+
+
+import ctypes
+from gpu4pyscf.lib.cupy_helper import load_library
+libgvhf = load_library('libgvhf')
+
+class BasisProdCache(ctypes.Structure):
+    pass
+
+bpcache = ctypes.POINTER(BasisProdCache)()
+scale_shellpair_diag = 1.
+
+bas_pair2shls, bas_pairs_locs, ncptype, *_ = compute_stuff(mol)
+ao_loc = mol.ao_loc_nr(cart=True)
+
+libgvhf.GINTinit_basis_prod(
+    ctypes.byref(bpcache), ctypes.c_double(scale_shellpair_diag),
+    ao_loc.ctypes.data_as(ctypes.c_void_p),
+    bas_pair2shls.ctypes.data_as(ctypes.c_void_p),
+    bas_pairs_locs.ctypes.data_as(ctypes.c_void_p), ctypes.c_int(ncptype),
+    mol._atm.ctypes.data_as(ctypes.c_void_p), ctypes.c_int(mol.natm),
+    mol._bas.ctypes.data_as(ctypes.c_void_p), ctypes.c_int(mol.nbas),
+    mol._env.ctypes.data_as(ctypes.c_void_p))
+
+
+bpcache_ptr_addr = np.array(ctypes.addressof(bpcache.contents), dtype=np.uint64)
+print('PY bpcache_ptr_addr', hex(bpcache_ptr_addr))
+
+
+args, kwargs = prep_args(mol, bpcache_ptr_addr)
+
+
+bpcache_ptr_addr, strides, ao_offsets, bins_locs_ij, bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_locs_ij, nbins_locs_kl, cp_ij_id, cp_kl_id, log_cutoff, omega = args
+
+print('PY log_cutoff ', log_cutoff)
+print('PY omega', omega)
+print('PY nbins_locs_ij', nbins_locs_ij)
+print('PY nbins_locs_kl', nbins_locs_kl)
+
+print('PY cp_ij_id', cp_ij_id)
+print('PY cp_kl_id', cp_kl_id)
 

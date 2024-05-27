@@ -4,7 +4,11 @@
 
 #include <pybind11/pybind11.h>
 
+
+#include "cint2e.cuh"
 #include "gint/gint.h"
+
+#include <iostream>
 
 extern "C"{
 void GINTinit_basis_prod(BasisProdCache **pbp, double diag_fac, int *ao_loc,
@@ -24,24 +28,64 @@ __host__ void GINTdel_basis_prod(BasisProdCache **pbp);
 
 
 // host wrapper function that launches the kernel with hardcoded grid/block size
-void LaunchMulKernel(cudaStream_t stream, double* diag_fac_gpu_ptr, int *ao_loc, int *bas_pair2shls, int *bas_pairs_locs, int* ncptype_gpu_ptr, int *atm, int natm, int *bas, int nbas, double *env, int nao, int *strides, int *ao_offsets, int *bins_locs_ij,
-                     int *bins_locs_kl, double *bins_floor_ij, double *bins_floor_kl, int* nbins_ij_gpu_ptr, int* nbins_kl_gpu_ptr, int* cp_ij_id_gpu_ptr, int* cp_kl_id_gpu_ptr, double* log_cutoff_gpu_ptr, double* omega_gpu_ptr, double *eri){
-  double diag_fac, log_cutoff, omega;
-  int ncptype, nbins_ij, nbins_kl, cp_ij_id, cp_kl_id;
-  cudaMemcpy(&diag_fac, diag_fac_gpu_ptr, sizeof(double), cudaMemcpyDeviceToHost);
+void LaunchMulKernel(cudaStream_t stream, uint64_t* bpcache_ptr_addr, int nao, int *strides_gpu_ptr, int *ao_offsets_gpu_ptr, int *bins_locs_ij_gpu_ptr,
+                     int *bins_locs_kl_gpu_ptr, double *bins_floor_ij_gpu_ptr, double *bins_floor_kl_gpu_ptr, int* nbins_ij_gpu_ptr, int* nbins_kl_gpu_ptr, int* cp_ij_id_gpu_ptr, int* cp_kl_id_gpu_ptr, double* log_cutoff_gpu_ptr, double* omega_gpu_ptr, double *eri){
+  BasisProdCache *bpcache;
+  std::cout << "test" << std::endl;
+  cudaMemcpy(&bpcache, bpcache_ptr_addr, sizeof(uint64_t), cudaMemcpyDeviceToHost);
+  std::cout << bpcache <<" is the address of the variable." << std::endl;
+  std::cout << "bpcache attrs" <<bpcache->nbas << " " << bpcache->ncptype  << std::endl;
+
+
+  double log_cutoff, omega;
+  int nbins_ij, nbins_kl, cp_ij_id, cp_kl_id;
   cudaMemcpy(&log_cutoff, log_cutoff_gpu_ptr, sizeof(double), cudaMemcpyDeviceToHost);
   cudaMemcpy(&omega, omega_gpu_ptr, sizeof(double), cudaMemcpyDeviceToHost);
 
-  cudaMemcpy(&ncptype, ncptype_gpu_ptr, sizeof(int), cudaMemcpyDeviceToHost);
   cudaMemcpy(&nbins_ij, nbins_ij_gpu_ptr, sizeof(int), cudaMemcpyDeviceToHost);
   cudaMemcpy(&nbins_kl, nbins_kl_gpu_ptr, sizeof(int), cudaMemcpyDeviceToHost);
   cudaMemcpy(&cp_ij_id, cp_ij_id_gpu_ptr, sizeof(int), cudaMemcpyDeviceToHost);
   cudaMemcpy(&cp_kl_id, cp_kl_id_gpu_ptr, sizeof(int), cudaMemcpyDeviceToHost);
 
-  BasisProdCache *bpcache;
-  GINTinit_basis_prod(&bpcache, diag_fac, ao_loc, bas_pair2shls, bas_pairs_locs, ncptype, atm, natm, bas, nbas, env);
-//  GINTfill_int2e(stream, bpcache, eri, nao, strides, ao_offsets, bins_locs_ij, bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_ij, nbins_kl, cp_ij_id, cp_kl_id, log_cutoff, omega);
-  GINTdel_basis_prod(&bpcache);
+
+  int strides[4];
+  int ao_offsets[4];
+
+  cudaMemcpy(strides, strides_gpu_ptr, 4*sizeof(int), cudaMemcpyDeviceToHost);
+  cudaMemcpy(ao_offsets, ao_offsets_gpu_ptr, 4*sizeof(int), cudaMemcpyDeviceToHost);
+
+
+  int* bins_locs_ij = new int[nbins_ij+1];
+  int* bins_locs_kl = new int[nbins_kl+1];
+  double* bins_floor_ij = new double[nbins_ij];
+  double* bins_floor_kl = new double[nbins_kl];
+
+  cudaMemcpy(bins_locs_ij, bins_locs_ij_gpu_ptr, (nbins_ij+1)*sizeof(int), cudaMemcpyDeviceToHost);
+  cudaMemcpy(bins_locs_kl, bins_locs_kl_gpu_ptr, (nbins_kl+1)*sizeof(int), cudaMemcpyDeviceToHost);
+  cudaMemcpy(bins_floor_ij, bins_floor_ij_gpu_ptr, nbins_ij*sizeof(double), cudaMemcpyDeviceToHost);
+  cudaMemcpy(bins_floor_kl, bins_floor_kl_gpu_ptr, nbins_kl*sizeof(double), cudaMemcpyDeviceToHost);
+
+
+  std::cout << "log_cutoff: "<< log_cutoff << std::endl;
+  std::cout << "omega: "<< omega << std::endl;
+
+  std::cout << "nbins_ij: "<< nbins_ij << std::endl;
+  std::cout << "nbins_kl: "<< nbins_kl << std::endl;
+  std::cout << "cp_ij_id: "<< cp_ij_id << std::endl;
+  std::cout << "cp_kl_id: "<< cp_kl_id << std::endl;
+
+  std::cout << "nao: " << nao << std::endl;
+
+
+   std::cout << "bins_locs_ij: " << bins_locs_ij[0] << " "<< bins_locs_ij[1] << std::endl;
+   std::cout << "bins_locs_kl: " << bins_locs_kl[0] << " "<< bins_locs_kl[1] << std::endl;
+
+  GINTfill_int2e(stream, bpcache, eri, nao, strides, ao_offsets, bins_locs_ij, bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_ij, nbins_kl, cp_ij_id, cp_kl_id, log_cutoff, omega);
+
+  delete bins_locs_ij;
+  delete bins_locs_kl;
+  delete bins_floor_ij;
+  delete bins_floor_kl;
 
 }
 
@@ -52,17 +96,7 @@ XLA_FFI_Error *Mul(XLA_FFI_CallFrame *call_frame) {
   static const auto *kImpl =
       ffi::Ffi::Bind()
           .Ctx<ffi::PlatformStream<cudaStream_t>>()
-          .Arg<ffi::Buffer<ffi::DataType::F64>>() // diag_fac
-          .Arg<ffi::Buffer<ffi::DataType::S32>>() // ao_loc
-          .Arg<ffi::Buffer<ffi::DataType::S32>>() // bas_pair2shls
-          .Arg<ffi::Buffer<ffi::DataType::S32>>() // bas_pairs_locs
-          .Arg<ffi::Buffer<ffi::DataType::S32>>() // ncptype
-          .Arg<ffi::Buffer<ffi::DataType::S32>>() // atm
-          .Attr<int32_t>("natm")
-          .Arg<ffi::Buffer<ffi::DataType::S32>>() // bas
-          .Attr<int32_t>("nbas")
-          .Arg<ffi::Buffer<ffi::DataType::F64>>() // env
-          .Attr<int32_t>("nao")
+          .Arg<ffi::Buffer<ffi::DataType::U64>>() // bpcache_ptr_addr
           .Arg<ffi::Buffer<ffi::DataType::S32>>() // strides
           .Arg<ffi::Buffer<ffi::DataType::S32>>() // ao_offsets
           .Arg<ffi::Buffer<ffi::DataType::S32>>() // bins_locs_ij
@@ -75,19 +109,10 @@ XLA_FFI_Error *Mul(XLA_FFI_CallFrame *call_frame) {
           .Arg<ffi::Buffer<ffi::DataType::S32>>() // cp_kl_id
           .Arg<ffi::Buffer<ffi::DataType::F64>>() // log_cutoff
           .Arg<ffi::Buffer<ffi::DataType::F64>>() // omega
+          .Attr<int32_t>("nao")
           .Ret<ffi::Buffer<ffi::DataType::F64>>() // eri
           .To([](cudaStream_t stream,
-                 ffi::Buffer<ffi::DataType::F64> diag_fac,
-                 ffi::Buffer<ffi::DataType::S32> ao_loc,
-                 ffi::Buffer<ffi::DataType::S32> bas_pair2shls,
-                 ffi::Buffer<ffi::DataType::S32> bas_pairs_locs,
-                 ffi::Buffer<ffi::DataType::S32> ncptype,
-                 ffi::Buffer<ffi::DataType::S32> atm,
-                 int32_t natm,
-                 ffi::Buffer<ffi::DataType::S32> bas,
-                 int32_t nbas,
-                 ffi::Buffer<ffi::DataType::F64> env,
-                 int32_t nao,
+                 ffi::Buffer<ffi::DataType::U64> bpcache_ptr_addr,
                  ffi::Buffer<ffi::DataType::S32> strides,
                  ffi::Buffer<ffi::DataType::S32> ao_offsets,
                  ffi::Buffer<ffi::DataType::S32> bins_locs_ij,
@@ -100,8 +125,9 @@ XLA_FFI_Error *Mul(XLA_FFI_CallFrame *call_frame) {
                  ffi::Buffer<ffi::DataType::S32> cp_kl_id,
                  ffi::Buffer<ffi::DataType::F64> log_cutoff,
                  ffi::Buffer<ffi::DataType::F64> omega,
+                 int32_t nao,
                  ffi::Result<ffi::Buffer<ffi::DataType::F64>> eri) -> ffi::Error {
-            LaunchMulKernel(stream, diag_fac.data, ao_loc.data, bas_pair2shls.data, bas_pairs_locs.data, ncptype.data, atm.data, natm, bas.data, nbas, env.data, nao, strides.data, ao_offsets.data, bins_locs_ij.data, bins_locs_kl.data, bins_floor_ij.data, bins_floor_kl.data, nbins_ij.data, nbins_kl.data, cp_ij_id.data, cp_kl_id.data, log_cutoff.data, omega.data, eri->data);
+            LaunchMulKernel(stream, bpcache_ptr_addr.data, nao, strides.data, ao_offsets.data, bins_locs_ij.data, bins_locs_kl.data, bins_floor_ij.data, bins_floor_kl.data, nbins_ij.data, nbins_kl.data, cp_ij_id.data, cp_kl_id.data, log_cutoff.data, omega.data, eri->data);
             return ffi::Error::Success();
       }).release();
   return kImpl->Call(call_frame);

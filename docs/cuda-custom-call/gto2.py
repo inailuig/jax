@@ -29,12 +29,9 @@ xla_client.register_custom_call_target(
 )
 
 gto_p = jax.core.Primitive("gto")
-#def gto(a, b):
-#    return gto_p.bind(a, b)
 
-def _gto_abstract_eval(diag_fac, ao_loc, bas_pair2shls, bas_pair2locs, ncptype, atm, bas, env, strides, ao_offsets, bins_locs_ij,
-                       bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_ij, nbins_kl, cp_ij_id, cp_kl_id, log_cutoff, omega):
-    nao = atm.shape[1]
+def _gto_abstract_eval(bpcache_ptr_addr, strides, ao_offsets, bins_locs_ij,
+                       bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_ij, nbins_kl, cp_ij_id, cp_kl_id, log_cutoff, omega, *, nao):
     return jax.core.ShapedArray((nao,)*4, jnp.float64)
 
 gto_p.def_abstract_eval(_gto_abstract_eval)
@@ -42,13 +39,9 @@ gto_p.def_abstract_eval(_gto_abstract_eval)
 def default_layouts(*shapes):
     return [tuple(range(len(shape) - 1, -1, -1)) for shape in shapes]
 
-def _gto_lowering(ctx, diag_fac, ao_loc, bas_pair2shls, bas_pair2locs, ncptype, atm, bas, env, strides, ao_offsets, bins_locs_ij,
-                       bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_ij, nbins_kl, cp_ij_id, cp_kl_id, log_cutoff, omega):
-
-    operands = [diag_fac, ao_loc, bas_pair2shls, bas_pair2locs, ncptype, atm, bas, env, strides, ao_offsets, bins_locs_ij, bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_ij, nbins_kl, cp_ij_id, cp_kl_id, log_cutoff, omega]
-
-    natm, nao = atm.type.shape
-    nbas, _ = bas.type.shape
+def _gto_lowering(ctx, bpcache_ptr_addr, strides, ao_offsets, bins_locs_ij,
+                       bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_ij, nbins_kl, cp_ij_id, cp_kl_id, log_cutoff, omega, *, nao):
+    operands = [bpcache_ptr_addr, strides, ao_offsets, bins_locs_ij, bins_locs_kl, bins_floor_ij, bins_floor_kl, nbins_ij, nbins_kl, cp_ij_id, cp_kl_id, log_cutoff, omega]
 
     result_shape = (nao,)*4
     result_layouts = default_layouts(result_shape)
@@ -58,7 +51,7 @@ def _gto_lowering(ctx, diag_fac, ao_loc, bas_pair2shls, bas_pair2locs, ncptype, 
     operand_layouts = default_layouts(*operand_shapes)
 
     s32 = ir.IntegerType.get_signed(32)
-    backend_config=dict(natm=ir.IntegerAttr.get(s32, natm), nbas=ir.IntegerAttr.get(s32, nbas), nao=ir.IntegerAttr.get(s32, nao))
+    backend_config=dict(nao=ir.IntegerAttr.get(s32, nao))
 
 
     return custom_call(
@@ -73,4 +66,3 @@ def _gto_lowering(ctx, diag_fac, ao_loc, bas_pair2shls, bas_pair2locs, ncptype, 
 
 
 mlir.register_lowering(gto_p, _gto_lowering, platform=JAX_PLATFORM)
-
