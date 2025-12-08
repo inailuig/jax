@@ -14,10 +14,10 @@ from time import sleep
 
 device_count = 4
 
-n = 8
+n = 4
 # nxn matrix
-bs = 4 # size of each small block
-BS = 8 # size of each big block
+bs = 1 # size of each small block
+BS = 2*bs # size of each big block
 
 ndevpercol = BS // bs
 n_big_blocks = n//BS
@@ -25,21 +25,18 @@ n_small_blocks = n//bs
 assert n_big_blocks*bs*ndevpercol == n
 
 os.environ['DEBUG_N'] = str(n)
-os.environ['DEBUG_NB'] = str(n_big_blocks)
-os.environ['DEBUG_LLD'] = str(bs * n_big_blocks)
+os.environ['DEBUG_NB'] = str(bs)
 os.environ['DEBUG_NROWDEV'] = str(ndevpercol)
 os.environ['DEBUG_NCOLDEV'] = str(ndevpercol)
 
-# A = np.random.uniform(size=(n,n))
-# A = A+ A.T.conj() + np.eye(A.shape[0])*A.shape[0]
-A = np.diag(np.arange(n).astype(float)+1)
-
-# A = np.arange(n**2).reshape(n,n).astype(float)
+A = np.random.uniform(size=(n,n))
+A = A+ A.T.conj() + np.eye(A.shape[0])*A.shape[0]
+# A = np.diag(np.arange(n).astype(float)+1)
 A_orig = A
 
 A = A.reshape(n_big_blocks,ndevpercol, bs, n_big_blocks, ndevpercol, bs)
 A = A.transpose(1,4,0, 3,2,5)
-A = A.reshape(ndevpercol*ndevpercol*n_big_blocks*n_big_blocks, bs, bs)
+A = A.reshape(ndevpercol*ndevpercol*n_big_blocks*n_big_blocks, bs, bs).reshape(device_count, -1)
 
 import jax
 jax.config.update('jax_enable_x64', True)
@@ -98,8 +95,8 @@ except np.linalg.LinAlgError as e:
 A = reshard(A, P('i'))
 
 def prnt(A):
-    A = reshard(A, P())
-    A = A.reshape(ndevpercol, ndevpercol, n_big_blocks, n_big_blocks, bs, bs).transpose(2,0,4,3,1,5).reshape(n,n)
+    A = reshard(A, P()).reshape(device_count, -1)
+    A = A.reshape(ndevpercol, ndevpercol, n_big_blocks, n_big_blocks, bs, bs).transpose(2,0,4,3,1,5).reshape(n,n).T
     print(A, flush=True)
     return A
 
@@ -118,4 +115,4 @@ B = test(A)
 print('----', flush=True)
 L2 = prnt(B)
 print('----', flush=True)
-print(np.allclose(L, L2))
+print(np.allclose(L, np.tril(L2)))
