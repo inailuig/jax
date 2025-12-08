@@ -1,6 +1,7 @@
 import numpy as np
 
 import os
+from time import sleep
 
 # srun -p debug -A a117 -t 00:59:00 -s --pty bash
 # module use /iopsstor/scratch/cscs/cgiulian/nvidia/hpc_sdk/modulefiles
@@ -15,19 +16,18 @@ device_count = 4
 
 n = 8
 # nxn matrix
-bs = 4  # size of each small block
-ndevpercol = ndevperrow = 2
+bs = 4 # size of each small block
+BS = 8 # size of each big block
 
-BS = ndevpercol * bs # size of each big block
+ndevpercol = BS // bs
 n_big_blocks = n//BS
-# n_small_blocks = n//bs
-
+n_small_blocks = n//bs
 assert n_big_blocks*bs*ndevpercol == n
 
 os.environ['DEBUG_N'] = str(n)
 os.environ['DEBUG_NB'] = str(n_big_blocks)
-os.environ['DEBUG_LLD'] = str(bs)
-os.environ['DEBUG_NROWDEV'] = str(ndevperrow)
+os.environ['DEBUG_LLD'] = str(bs * n_big_blocks)
+os.environ['DEBUG_NROWDEV'] = str(ndevpercol)
 os.environ['DEBUG_NCOLDEV'] = str(ndevpercol)
 
 # A = np.random.uniform(size=(n,n))
@@ -38,7 +38,7 @@ A = np.diag(np.arange(n).astype(float)+1)
 A_orig = A
 
 A = A.reshape(n_big_blocks,ndevpercol, bs, n_big_blocks, ndevpercol, bs)
-A = A.transpose(1,0,4,3,2,5)
+A = A.transpose(1,4,0, 3,2,5)
 A = A.reshape(ndevpercol*ndevpercol*n_big_blocks*n_big_blocks, bs, bs)
 
 import jax
@@ -83,12 +83,13 @@ from jax import P, smap
 mesh = Mesh(jax.devices(), 'i', AxisType.Explicit)
 set_mesh(mesh)
 
-print(jax.devices())
+print(jax.devices(), flush=True)
 
 assert jax.device_count() == device_count
 
 try:
-  print (np.linalg.cholesky(A_orig))
+  L = np.linalg.cholesky(A_orig)
+  print (L)
 except np.linalg.LinAlgError as e:
   print(e)
 
@@ -99,20 +100,22 @@ A = reshard(A, P('i'))
 def prnt(A):
     A = reshard(A, P())
     A = A.reshape(ndevpercol, ndevpercol, n_big_blocks, n_big_blocks, bs, bs).transpose(2,0,4,3,1,5).reshape(n,n)
-    print(A)
+    print(A, flush=True)
+    return A
 
-print('----')
+print('----', flush=True)
 
 prnt(A)
+sleep(0.2)
 
 @partial(jax.jit, donate_argnums=0)
 @partial(jax.smap, out_axes=0, axis_name='i')
 def test(A):
     return jax.lax.ppermute(A, 'i', [(0,0),(1,1),(2,2),(3,3)])
 
-print('----')
+print('----', flush=True)
 B = test(A)
-print('----')
-prnt(B)
-print('----')
-
+print('----', flush=True)
+L2 = prnt(B)
+print('----', flush=True)
+print(np.allclose(L, L2))
